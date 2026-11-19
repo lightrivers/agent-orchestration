@@ -92,14 +92,21 @@ def windows_dsh_launcher(cli_path):
         return None
     resources, root = shim.parents[3], shim.parents[4]  # bin -> cli -> runtime -> resources -> root
     exe = root / 'DeepSeek Harness.exe'
-    asar = resources / 'app.asar'
     try:
         text = shim.read_text(encoding='utf-8', errors='replace')
     except OSError:
         return None
-    if not (exe.is_file() and asar.is_file() and 'ELECTRON_RUN_AS_NODE' in text and '/'.join(DSH_WIN_CLI_JS[-2:]) in text.replace('\\', '/')):
+    if not (exe.is_file() and 'ELECTRON_RUN_AS_NODE' in text and '/'.join(DSH_WIN_CLI_JS[-2:]) in text.replace('\\', '/')):
         return None
-    return [str(exe), '--expose-internals', str(asar.joinpath(*DSH_WIN_CLI_JS))]
+    # Same fallback order as the shim: packed app.asar, then app.asar.unpacked\, then app\ (newer builds ship it unpacked)
+    asar = resources / 'app.asar'
+    if asar.is_file():
+        return [str(exe), '--expose-internals', str(asar.joinpath(*DSH_WIN_CLI_JS))]
+    for d in ('app.asar.unpacked', 'app'):
+        js = resources.joinpath(d, *DSH_WIN_CLI_JS)
+        if js.is_file():
+            return [str(exe), '--expose-internals', str(js)]
+    return None
 # ---- end Windows only ----
 
 
