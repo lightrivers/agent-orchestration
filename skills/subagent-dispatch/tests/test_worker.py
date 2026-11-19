@@ -94,6 +94,8 @@ class RunnerTests(unittest.TestCase):
    self.assertIsNone(m.windows_dsh_launcher(other))
    (resources/'app.asar').unlink()
    self.assertIsNone(m.windows_dsh_launcher(shim))
+   js=resources.joinpath('app',*m.DSH_WIN_CLI_JS); js.parent.mkdir(parents=True); js.write_bytes(b'')
+   self.assertEqual(m.windows_dsh_launcher(shim),[str(root/'DeepSeek Harness.exe'),'--expose-internals',str(js)])
  def test_stop_group_windows_uses_taskkill_and_kills_survivor(self):
   class FakeProc:
    pid=4321
