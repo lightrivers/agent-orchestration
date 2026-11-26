@@ -78,25 +78,41 @@ def resolve_cli(provider, explicit=None, env=os.environ):
 
 
 # ---- Windows only (macOS never calls this; nothing to run or verify on a Mac) ----
-# DeepSeek Harness for Windows ships only resources\runtime\cli\bin\dsh.cmd, which runs
-#   set ELECTRON_RUN_AS_NODE=1
-#   "<root>\DeepSeek Harness.exe" --expose-internals "<root>\resources\app.asar\dsh\...\lib\cli.js" %*
+# DeepSeek Harness for Windows ships resources\runtime\cli\bin\dsh.cmd (which newer builds may
+# omit or leave empty) alongside DeepSeek Harness.exe and resources\app.asar (or unpacked cli.js).
 # cmd.exe would mangle multi-line task text, so the runner launches the Electron binary directly.
 DSH_WIN_CLI_JS = ('dsh', 'node_modules', '@deepseek-ai', 'dsh-desktop-host', 'lib', 'cli.js')
 
 
+def _windows_dsh_layout(cli_path):
+    """Return (exe, resources) for a Windows DeepSeek Harness path, or None if unrecognized."""
+    target = Path(os.path.abspath(str(cli_path)))
+    name = target.name.lower()
+    if name == 'deepseek harness.exe':
+        return target, target.parent / 'resources'
+    if (name == 'dsh.cmd' and len(target.parents) >= 5
+            and [p.name.lower() for p in target.parents[:4]] == ['bin', 'cli', 'runtime', 'resources']):
+        resources, root = target.parents[3], target.parents[4]  # bin -> cli -> runtime -> resources -> root
+        if target.exists():
+            if not target.is_file():
+                return None
+            try:
+                text = target.read_text(encoding='utf-8', errors='replace')
+            except OSError:
+                return None
+            if not ('ELECTRON_RUN_AS_NODE' in text and '/'.join(DSH_WIN_CLI_JS[-2:]) in text.replace('\\', '/')):
+                return None
+        return root / 'DeepSeek Harness.exe', resources
+    return None
+
+
 def windows_dsh_launcher(cli_path):
-    """Map Harness's dsh.cmd to [exe, flags, cli.js]; None when the layout is not recognized."""
-    shim = Path(cli_path)
-    if shim.name.lower() != 'dsh.cmd' or len(shim.parents) < 5:
+    """Map Harness's dsh.cmd or DeepSeek Harness.exe to [exe, flags, cli.js]; None when unrecognized."""
+    layout = _windows_dsh_layout(cli_path)
+    if not layout:
         return None
-    resources, root = shim.parents[3], shim.parents[4]  # bin -> cli -> runtime -> resources -> root
-    exe = root / 'DeepSeek Harness.exe'
-    try:
-        text = shim.read_text(encoding='utf-8', errors='replace')
-    except OSError:
-        return None
-    if not (exe.is_file() and 'ELECTRON_RUN_AS_NODE' in text and '/'.join(DSH_WIN_CLI_JS[-2:]) in text.replace('\\', '/')):
+    exe, resources = layout
+    if not exe.is_file():
         return None
     # Same fallback order as the shim: packed app.asar, then app.asar.unpacked\, then app\ (newer builds ship it unpacked)
     asar = resources / 'app.asar'
@@ -711,6 +727,17 @@ def main():
         if windows_launcher:
             cmd = windows_launcher + cmd[1:]
             env['ELECTRON_RUN_AS_NODE'] = '1'
+        else:
+            layout = _windows_dsh_layout(cmd[0])
+            if layout:
+                exe, resources = layout
+                if not exe.is_file():
+                    p.error('DeepSeek Harness executable missing: ' + str(exe)
+                            + '; pass --cli, set ' + CLI_ENV[a.provider]
+                            + ', or configure cli.deepseek in config.json')
+                p.error('DeepSeek Harness cli.js missing under ' + str(resources)
+                        + ' (checked app.asar, app.asar.unpacked, app); reinstall DeepSeek Harness'
+                        + ' or point cli.deepseek at a valid installation')
     if Path(cmd[0]).suffix.lower() in ('.cmd', '.bat'):
         p.error('Windows batch shims (.cmd/.bat) cannot receive multi-line task text: '
                 'cmd.exe truncates or rewrites it. Pass --cli, set ' + CLI_ENV[a.provider]
