@@ -96,6 +96,56 @@ class RunnerTests(unittest.TestCase):
    self.assertIsNone(m.windows_dsh_launcher(shim))
    js=resources.joinpath('app',*m.DSH_WIN_CLI_JS); js.parent.mkdir(parents=True); js.write_bytes(b'')
    self.assertEqual(m.windows_dsh_launcher(shim),[str(root/'DeepSeek Harness.exe'),'--expose-internals',str(js)])
+ @unittest.skipUnless(os.name=='nt','Windows-only DeepSeek Harness layout')
+ def test_windows_dsh_launcher_missing_shim_and_direct_exe(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   root=Path(tmp)/'Deepseek'; resources=root/'resources'; exe=root/'DeepSeek Harness.exe'
+   shim=resources/'runtime'/'cli'/'bin'/'dsh.cmd'
+   (resources/'runtime').mkdir(parents=True)
+   exe.write_bytes(b''); (resources/'app.asar').write_bytes(b'')
+   self.assertEqual(m.windows_dsh_launcher(shim),[str(exe),'--expose-internals',str(resources.joinpath('app.asar',*m.DSH_WIN_CLI_JS))])
+   (resources/'app.asar').unlink()
+   unpacked=resources.joinpath('app.asar.unpacked',*m.DSH_WIN_CLI_JS); unpacked.parent.mkdir(parents=True); unpacked.write_bytes(b'')
+   self.assertEqual(m.windows_dsh_launcher(shim),[str(exe),'--expose-internals',str(unpacked)])
+   unpacked.unlink()
+   app_js=resources.joinpath('app',*m.DSH_WIN_CLI_JS); app_js.parent.mkdir(parents=True); app_js.write_bytes(b'')
+   self.assertEqual(m.windows_dsh_launcher(shim),[str(exe),'--expose-internals',str(app_js)])
+   self.assertEqual(m.windows_dsh_launcher(exe),[str(exe),'--expose-internals',str(app_js)])
+   (resources/'app.asar').write_bytes(b'')
+   self.assertEqual(m.windows_dsh_launcher(exe),[str(exe),'--expose-internals',str(resources.joinpath('app.asar',*m.DSH_WIN_CLI_JS))])
+   shim.parent.mkdir(parents=True); shim.write_text('@echo off\n')
+   self.assertIsNone(m.windows_dsh_launcher(shim))
+   shim.unlink()
+   other_shim=root/'other'/'a'/'b'/'c'/'dsh.cmd'
+   self.assertIsNone(m.windows_dsh_launcher(other_shim))
+   (resources/'app.asar').unlink(); app_js.unlink()
+   self.assertIsNone(m.windows_dsh_launcher(exe))
+   (resources/'app.asar').write_bytes(b''); exe.unlink()
+   self.assertIsNone(m.windows_dsh_launcher(shim))
+   self.assertIsNone(m.windows_dsh_launcher(exe))
+ @unittest.skipUnless(os.name=='nt','Windows-only DeepSeek Harness layout')
+ def test_windows_dsh_main_reports_missing_cli_js_and_exe(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   root=Path(tmp)/'Deepseek'; resources=root/'resources'; exe=root/'DeepSeek Harness.exe'
+   shim=resources/'runtime'/'cli'/'bin'/'dsh.cmd'
+   resources.mkdir(parents=True); exe.write_bytes(b'')
+   task=Path(tmp)/'task.txt'; task.write_text('offline check')
+   runs=Path(tmp)/'runs'
+   with patch.dict(os.environ,{'DEEPSEEK_API_KEY':'fixture-only-key'}):
+    for cli in (shim, exe):
+     stderr=io.StringIO()
+     with self.subTest(cli=cli.name),self.assertRaises(SystemExit) as caught,contextlib.redirect_stderr(stderr):
+      self._run(['deepseek','--cwd',tmp,'--task-file',str(task),'--runs-dir',str(runs),'--cli',str(cli)])
+     self.assertNotEqual(caught.exception.code,0)
+     self.assertIn('cli.js',stderr.getvalue()); self.assertIn('app.asar',stderr.getvalue())
+     self.assertNotIn('cmd.exe',stderr.getvalue()); self.assertFalse(runs.exists())
+    exe.unlink()
+    stderr=io.StringIO()
+    with self.assertRaises(SystemExit) as caught,contextlib.redirect_stderr(stderr):
+     self._run(['deepseek','--cwd',tmp,'--task-file',str(task),'--runs-dir',str(runs),'--cli',str(shim)])
+    self.assertNotEqual(caught.exception.code,0)
+    self.assertIn('DeepSeek Harness executable missing',stderr.getvalue())
+    self.assertNotIn('cmd.exe',stderr.getvalue()); self.assertFalse(runs.exists())
  def test_stop_group_windows_uses_taskkill_and_kills_survivor(self):
   class FakeProc:
    pid=4321
