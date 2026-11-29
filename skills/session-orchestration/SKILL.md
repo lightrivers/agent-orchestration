@@ -5,7 +5,7 @@ description: 主会话 / 子会话分工规则：一个主会话和用户沟通�
 
 # 主会话规则
 
-本文中 `$SKILL` 指本 skill 所在目录。子代理（runner）的细节用 `subagent-dispatch` skill。会话工具（`start_session`、`SendMessage`、`detach_session`、`get_usage` 等）是 Claude Desktop Code 页的工具；在 CLI 里用时，把"子会话"换成另开的终端会话，回报改成写文件。
+本文中 `$SKILL` 指本 skill 所在目录。DeepSeek 子代理的细节（默认经 dsh-baton 交给 Harness 桌面端，后备 runner）用 `subagent-dispatch` skill。会话工具（`start_session`、`SendMessage`、`detach_session`、`get_usage` 等）是 Claude Desktop Code 页的工具；在 CLI 里用时，把"子会话"换成另开的终端会话，回报改成写文件。
 
 项目文件约定（`install.sh --project-only <目录>` 会生成空模板）。
 
@@ -25,7 +25,7 @@ description: 主会话 / 子会话分工规则：一个主会话和用户沟通�
 ## 分工
 
 - 主会话：和用户沟通、定方案、写任务书、验收、做决定、执行 L3。不自己扫描、写常规脚本、读大段日志。
-- DeepSeek：默认执行者。子代理（runner）做一次性任务；DeepSeek 模型的 Desktop 子会话做多轮工作和陪用户在界面上操作（启动方法见 `subagent-dispatch` skill 的 `reference/desktop-session.md`）。
+- DeepSeek：默认执行者。子代理（dsh-baton 或 runner）做一次性任务；DeepSeek 模型的 Desktop 子会话做多轮工作和陪用户在界面上操作（启动方法见 `subagent-dispatch` skill 的 `reference/desktop-session.md`）。
 - 评审模型（另一家的强模型）：费用高的话过程中不拉起。不紧急的风险记 `work/评审_待审.md`，新方案执行前或全部完成后一次审。紧急风险（丢数据、暴露公网、让在跑的任务失败）当场处理，事后补记。
 - Claude 子会话默认用主会话的模型，换渠道由用户决定。
 
@@ -41,7 +41,7 @@ description: 主会话 / 子会话分工规则：一个主会话和用户沟通�
 
 主动拆分。这一条不能"顺手"做：只靠收检查点时顺便想一下，注意力会全落在技术内容上，实际一次都不会判断（2026-11-06 一个子会话因此单线程跑了十几个小时、积累 1300 多条消息才被用户发现）。改成下面三个固定动作：
 
-1. **派活前拆**：写任务书时先列交付物清单。超过一个能独立验收的交付物，就分成几份任务书、开几个子会话。不调用共享资源（本地模型、同一台服务器）的准备工作，比如写脚本、造语料、装工具、整理结果，并行派给 DeepSeek runner。任务书里不要写"阶段结束直接继续下一阶段"，只有同一交付物内的阶段可以连着做。
+1. **派活前拆**：写任务书时先列交付物清单。超过一个能独立验收的交付物，就分成几份任务书、开几个子会话。不调用共享资源（本地模型、同一台服务器）的准备工作，比如写脚本、造语料、装工具、整理结果，并行派给 DeepSeek 子代理。任务书里不要写"阶段结束直接继续下一阶段"，只有同一交付物内的阶段可以连着做。
 2. **每次收到子会话回报都量一次**：对该会话调用 `get_usage`，再和下面任一条比：
    - Messages 超过 20 万 token，或 `percentUsed` 超过 40%；
    - 已经跨过 2 个以上阶段，或回报里出现了任务书之外的新交付物；
