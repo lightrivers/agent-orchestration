@@ -1,6 +1,6 @@
 ---
 name: subagent-dispatch
-description: 选择、调用、验收外部子代理（DeepSeek 默认执行者、Claude CLI / Codex 评审）。当任务是低、中难度且边界清楚的批量或脚本工作（多文件扫描、哈希比对、格式转换、写脚本、补测试、按模板生成文档、资料归纳），或需要对重要方案做跨模型独立评审，或要派 DeepSeek 模型的 Desktop 子会话时使用。
+description: 选择、调用、验收外部子代理（DeepSeek 默认执行者，默认经 dsh-baton 交给 Harness 桌面端、后备用 runner；Claude CLI / Codex 评审）。当任务是低、中难度且边界清楚的批量或脚本工作（多文件扫描、哈希比对、格式转换、写脚本、补测试、按模板生成文档、资料归纳），或需要对重要方案做跨模型独立评审，或要派 DeepSeek 模型的 Desktop 子会话时使用。
 ---
 
 # 子代理调用指南
@@ -10,7 +10,7 @@ description: 选择、调用、验收外部子代理（DeepSeek 默认执行者�
 - `config.json`：三个 CLI 的路径、受保护路径列表。
 - `authorizations.md`：本机的授权记录、Desktop 子会话模型 ID、核实结论。
 
-Claude Code 或 Codex 作为主代理时都按本文件执行。
+Claude Code、Codex 或 Antigravity 作为主代理时都按本文件执行。
 
 ## 分工
 
@@ -54,7 +54,15 @@ DeepSeek 响应快，但质量依赖任务边界和验收条件是否明确。�
 - 对重要文件，先让子代理改副本，主代理验收后再落到正式位置。
 - 所有子任务完成后，由主代理整合，再统一验收。
 
+## DeepSeek 走哪条通道
+
+- **dsh-baton（默认）**：工具列表里有 `dsh_send` 等 `dsh_*` 工具，且 Harness 桌面端开着时使用。任务在 Harness 窗口里实时跑，能续做、能回答子代理提问，结束时自动跑 `checks`；Antigravity 在 Windows 沙箱终端里起不了 runner，只能用这条。用法、审批和风险级别的限制见 `$SKILL/reference/dsh-baton.md`，派前必读。
+- **runner（后备）**：Harness 没开、无人值守（定时任务、夜里）、需要渠道白名单硬拦截或完整 `summary.json` 记录时使用，即下面"调用与验收流程"和"入口"。
+- 两条通道的任务书要求、拆分规则、验收纪律、失败处理都一样。
+
 ## 调用与验收流程
+
+以下第 1–3 步是 runner 的做法，dsh-baton 的做法见 `$SKILL/reference/dsh-baton.md`；第 4、5 步两条通道都适用。
 
 1. 任务文件写在调用方工作区：`work/tasks/<任务名>.txt`；运行记录放 `work/worker-runs`。runner 给每次运行生成独立目录，多个主代理同时调用不会冲突。
 2. 后台运行 runner（Claude 用 Bash `run_in_background`），不要用前台命令等待。
@@ -115,7 +123,7 @@ Windows 上：
 - **结果不对**：先检查任务书是否含糊，修改任务书后再派一次。同一任务失败两次，由主代理接手。
 - **鉴权失败、要求付费、模型不可用**：停止并报告，不要自动换模型或供应商。
 
-## DeepSeek：默认执行者
+## DeepSeek runner（后备通道）
 
 - 模型跟随 DSH Desktop：runner 每次运行读取 `$DSH_HOME/profiles/desktop/cordis.patch.yml` 里的 `agent-default-model`（即 Desktop 模型选择器当前的渠道和模型），生成一层叠加 patch 放进运行目录（`dsh-desktop-selection.patch.yml`），叠在 `scripts/dsh-task.patch.yml` 之上。DSH Desktop 在任意会话的输入框里切换模型（含 effort），都会同时改写这个全局默认，所以子代理用的是用户最后一次切换的选择；设置 > 模型页只管渠道和密钥，不选模型。子代理下次运行就跟着换，不用改 skill。实际用的渠道记在 `request.json` 的 `config_source` / `config_provider` / `config_model`，汇报时要说明。
 - 只允许 `DSH_ALLOWED_PROVIDERS` 里的渠道（`deepseek-official`、`opencode-go`）；Desktop 选了别的渠道（例如 `deepseek-account`），runner 直接报错、不启动。增加渠道要先取得用户授权，再改这个常量。
@@ -128,6 +136,7 @@ Windows 上：
 
 ## 其他执行方式（按需读）
 
+- 经 dsh-baton 派 DeepSeek（默认通道）：读 `$SKILL/reference/dsh-baton.md`。
 - 需要多轮、用户能打开查看插话的工作（持续 SSH 排查、陪用户在界面上操作），且主代理在 Claude Desktop：读 `$SKILL/reference/desktop-session.md`。
 - 要找 Claude CLI 做独立评审：读 `$SKILL/reference/claude-review.md`。
 - 要找 Codex 做评审或备用执行：读 `$SKILL/reference/codex.md`。

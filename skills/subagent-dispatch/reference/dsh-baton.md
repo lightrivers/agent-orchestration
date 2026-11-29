@@ -1,0 +1,39 @@
+# dsh-baton：经 DeepSeek Harness 桌面端派 DeepSeek（默认通道）
+
+dsh-baton（第三方，JialaoLiu/dsh-baton）是一个 MCP 服务器加一个 Harness 桌面端插件（dsh-baton-host）。主代理用 `dsh_*` 工具把任务交给 Harness，任务在 Harness 窗口里实时运行，用户能看、能插话；做完后返回最终回复、改动文件清单，以及 `checks` 的测试结果。Claude Code、Codex、Antigravity 都用同一套工具。Antigravity 在 Windows 上的终端是沙箱，起不了 runner，只能走这条通道。
+
+## 前提
+
+- 主代理的工具列表里有 `dsh_send` 等 `dsh_*` 工具：dsh-baton 安装时会自动登记到 `~/.claude.json`（用户级）和 `~/.codex/config.toml`。
+- Harness 桌面端开着，dsh-baton-host 插件已加载。工具报连不上 Harness，就是没开：先请用户打开；用户不在时改走 runner。
+
+## 调用
+
+1. 任务书照常写，存到 `work/tasks/<任务名>.md` 留底。`dsh_send` 的 `message` 贴任务书全文：Harness 看不到主代理的对话，内容必须自包含。
+2. `checks` 只填项目自己的测试命令（如 `python -m pytest`、`npm test`），不要填临时写的检查脚本。
+3. 等待：按 `dsh_send` 返回的 hint 做。客户端能在后台命令退出时唤醒自己的（如 Claude Code），用 hint 里的后台 wait_command；其他客户端用 `dsh_wait`。`timed_out: true` 就再调一次，不加进度说明。不要轮询 `dsh_status`。
+4. 并行：没有依赖、文件不重叠的子任务各发一次 `dsh_send`（busy 会话不会被复用，每个子任务各占一个会话）；等的时候把所有 `run_ids` 一起传给 `dsh_wait`，先结束的先审。
+5. 续做/返工：传 `session_id` 发到原会话，它保留上下文。不相关的新任务传 `new_session: true`，否则会复用同一文件夹里空闲的旧会话，旧上下文会混进来。
+6. 子代理提问（`needs_input`）：主代理能答的直接用 `dsh_answer` 答；涉及偏好或授权的，问用户。`harness-ui` 表示要在 Harness 窗口里操作，告诉用户。
+
+## 模型与授权
+
+- 模型由 Harness 决定：插件页的转交默认模型，或会话自己的模型。只有用户点名时才传 `model` / `reasoning_effort`，名字先用 `dsh_list_models` 核对。
+- 这条通道没有 runner 那样的渠道白名单。结果里实际用的模型和渠道要在汇报里写明；不在 `authorizations.md` 授权范围内的，先停下问用户。
+
+## 审批与风险级别
+
+- 插件页的"转交审批"默认是 `allow`：Harness 在运行中请求的审批都由 dsh-baton 自动放行，放行过的列在结果的 `approvals_allowed` 里，汇报时用一行说明。
+- 因此 L0、L1 直接派。L2 套用 `$SKILL/templates/task-brief.md`（先备份、记 `changes.md`、机械停点），结束后照常用 `check_progress.py` 扫。L3 不经 dsh-baton 派。
+- 需要每一步都由人审批时，请用户把插件页改成 `ask`，审批在 Harness 窗口里完成。
+
+## 验收
+
+- 返回的改动清单和 `checks` 退出码只是证据，不代表任务完成。主代理仍要亲自打开文件、看 diff、对照任务书逐条检查。
+- 结果里提示同一文件夹还有别的运行（`same_folder_runs`）、有进程留着没退（`left_running`）、改动清单被截断时，先查清再验收。
+
+## 什么时候改用 runner
+
+- Harness 没开，或者用户不在、无人值守（定时任务、夜里的批量活）。
+- 需要渠道白名单硬拦截，或需要 `summary.json` 这样完整的运行记录。
+- 要求跑完不在 Harness 侧栏留会话。
