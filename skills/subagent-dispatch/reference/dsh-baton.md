@@ -37,3 +37,5 @@ dsh-baton（第三方，JialaoLiu/dsh-baton）是一个 MCP 服务器加一个 H
 - Harness 没开，或者用户不在、无人值守（定时任务、夜里的批量活）。
 - 需要渠道白名单硬拦截，或需要 `summary.json` 这样完整的运行记录。
 - 要求跑完不在 Harness 侧栏留会话。
+
+Antigravity 在 Windows 上用不了 runner（沙箱里起 `pwsh` 会报 `0xC0000142`）。这种情况下 Harness 不可用就请用户打开，不要退回让主代理自己手写。
