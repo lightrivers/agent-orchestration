@@ -1,4 +1,6 @@
-# dsh-baton：经 DeepSeek Harness 桌面端派 DeepSeek（默认通道）
+# dsh-baton：经 DeepSeek Harness 桌面端派 DeepSeek
+
+什么时候用：任务需要调用子代理（Harness 的子代理 / Agent Teams），或主代理不在 Claude Desktop（Claude CLI、Codex、Antigravity）。主代理在 Claude Desktop 且不需要子代理时，优先开 DeepSeek 模型的 Desktop 子会话（`$SKILL/reference/desktop-session.md`）：主会话看得到子会话的上下文用量，看不到 Harness 会话的。
 
 dsh-baton（第三方，JialaoLiu/dsh-baton）是一个 MCP 服务器加一个 Harness 桌面端插件（dsh-baton-host）。主代理用 `dsh_*` 工具把任务交给 Harness，任务在 Harness 窗口里实时运行，用户能看、能插话；做完后返回最终回复、改动文件清单，以及 `checks` 的测试结果。Claude Code、Codex、Antigravity 都用同一套工具。Antigravity 在 Windows 上的终端是沙箱，起不了 runner，只能走这条通道。
 
@@ -13,8 +15,9 @@ dsh-baton（第三方，JialaoLiu/dsh-baton）是一个 MCP 服务器加一个 H
 2. `checks` 只填项目自己的测试命令（如 `python -m pytest`、`npm test`），不要填临时写的检查脚本。
 3. 等待：按 `dsh_send` 返回的 hint 做。客户端能在后台命令退出时唤醒自己的（如 Claude Code），用 hint 里的后台 wait_command；其他客户端用 `dsh_wait`。`timed_out: true` 就再调一次，不加进度说明。不要轮询 `dsh_status`。
 4. 并行：没有依赖、文件不重叠的子任务各发一次 `dsh_send`（busy 会话不会被复用，每个子任务各占一个会话）；等的时候把所有 `run_ids` 一起传给 `dsh_wait`，先结束的先审。
-5. 续做/返工：传 `session_id` 发到原会话，它保留上下文。不相关的新任务传 `new_session: true`，否则会复用同一文件夹里空闲的旧会话，旧上下文会混进来。
-6. 子代理提问（`needs_input`）：主代理能答的直接用 `dsh_answer` 答；涉及偏好或授权的，问用户。`harness-ui` 表示要在 Harness 窗口里操作，告诉用户。
+5. 新任务一律传 `new_session: true`：不传就会复用同一文件夹里空闲的旧会话，旧上下文越积越多（曾有一个会话因此累计近 5 亿 token，降智明显）。
+6. 续做/返工：传 `session_id` 发到原会话，它保留上下文。但同一任务最多返工 2 轮，同一个会话累计 3 条消息以上就不再续派，把已确认的事实写进新任务书开新会话。不要连续给同一个会话发一串消息，也不要用 `mode: followup` 排队多条；要说的事合成一条发。详见 `SKILL.md` 的"会话轮换"。
+7. 子代理提问（`needs_input`）：主代理能答的直接用 `dsh_answer` 答；涉及偏好或授权的，问用户。`harness-ui` 表示要在 Harness 窗口里操作，告诉用户。
 
 ## 模型与授权
 
