@@ -2,13 +2,13 @@
 
 ## 旧主会话照做
 1. 更新 `work/主会话_交接.md`（模板见文末），写明换届原因。"子会话"一栏列出每个子会话的名称、`local_…` id、在做什么、在等什么。
-2. `start_session`（context `fresh`，`initiation` 按用户原话：用户要求的就用 "user_asked"），prompt："你是新的主会话。使用 session-orchestration skill，读 `work/主会话_交接.md` 后接任，然后向用户报告。"
+2. `start_session`（context `fresh`，`initiation` 用 "user_asked"：用户口头要求换届时如此；到阈值自动换届时也如此，依据是用户 2026-12-01 定的"到换届线直接换届"规则。app 拒绝时改用 "own_initiative" 出卡片，并在回复第一行请用户点开），prompt："你是新的主会话。使用 session-orchestration skill，读 `work/主会话_交接.md` 后接任，然后向用户报告。"
 3. 把 `work/当前主会话.md` 改成新会话的 id 和时间。
 4. 对每个子会话和新主会话调用 `detach_session`。不 detach 的话，子会话每轮结束都会叫醒旧会话（冷缓存，很贵），归档旧会话时空闲子会话也会被一起归档。
 5. `set_pinned`：新会话置顶，自己取消置顶。
 6. 告诉用户"已换届，新主会话是 [标题](#local_id)"，然后 `archive_session("self")`。
 
-正在执行 L2/L3 操作或长任务刚启动时，先到检查点再换。
+正在执行 L2/L3 操作或长任务刚启动时，先到检查点再换；但到了强制档（Opus 45%），只收尾当前这一条原子操作就换，不再等检查点。
 
 ## 新主会话
 读 session-orchestration skill 和交接便签；按 SKILL.md"会话命名和分组"改自己的标题、归进项目分组；`list_sessions` 核对便签里的子会话；需要时读 `outputs/_索引.md`；向用户报告"已接任，在等的事有……"。
