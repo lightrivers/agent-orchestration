@@ -1,6 +1,6 @@
 ---
 name: subagent-dispatch
-description: 选择、调用、验收外部子代理（DeepSeek 默认执行者，默认经 dsh-baton 交给 Harness 桌面端、后备用 runner；Claude CLI / Codex 评审）。当任务是低、中难度且边界清楚的批量或脚本工作（多文件扫描、哈希比对、格式转换、写脚本、补测试、按模板生成文档、资料归纳），或需要对重要方案做跨模型独立评审，或要派 DeepSeek 模型的 Desktop 子会话时使用。
+description: 选择、调用、验收外部子代理（DeepSeek 默认执行者：在 Claude Desktop 里优先开 DeepSeek 模型的 Desktop 子会话，需要子代理或不在 Claude Desktop 时经 dsh-baton 交给 Harness 桌面端，后备用 runner；Claude CLI / Codex 评审）。当任务是低、中难度且边界清楚的批量或脚本工作（多文件扫描、哈希比对、格式转换、写脚本、补测试、按模板生成文档、资料归纳），或需要对重要方案做跨模型独立评审，或要派 DeepSeek 模型的 Desktop 子会话时使用。
 ---
 
 # 子代理调用指南
@@ -56,13 +56,24 @@ DeepSeek 响应快，但质量依赖任务边界和验收条件是否明确。�
 
 ## DeepSeek 走哪条通道
 
-- **dsh-baton（默认）**：工具列表里有 `dsh_send` 等 `dsh_*` 工具，且 Harness 桌面端开着时使用。任务在 Harness 窗口里实时跑，能续做、能回答子代理提问，结束时自动跑 `checks`；Antigravity 在 Windows 沙箱终端里起不了 runner，只能用这条。用法、审批和风险级别的限制见 `$SKILL/reference/dsh-baton.md`，派前必读。
-- **runner（后备）**：Harness 没开、无人值守（定时任务、夜里）、需要渠道白名单硬拦截或完整 `summary.json` 记录时使用，即下面"调用与验收流程"和"入口"。
-- 两条通道的任务书要求、拆分规则、验收纪律、失败处理都一样。
+- **Desktop 子会话（主代理在 Claude Desktop 时优先）**：开一个 DeepSeek 模型的 Claude Desktop 子会话干活。主会话能用 `get_usage` 看它的上下文用量、用 `list_events` 看它做了什么，到量就能及时换新会话，不会让一个会话越堆越大。启动方法见 `$SKILL/reference/desktop-session.md`。
+- **dsh-baton**：任务需要调用子代理（Harness 的子代理 / Agent Teams 并行拆活）时用；主代理不在 Claude Desktop（Claude CLI、Codex、Antigravity）时它是默认通道。前提是工具列表里有 `dsh_send` 等 `dsh_*` 工具且 Harness 桌面端开着。主会话看不到 Harness 会话的上下文用量，所以派活频率要低，并严格按"会话轮换"开新会话。用法、审批和风险级别的限制见 `$SKILL/reference/dsh-baton.md`，派前必读。Antigravity 在 Windows 沙箱终端里起不了 runner，只能用这条。
+- **runner（后备）**：前两条都不可用、无人值守（定时任务、夜里）、需要渠道白名单硬拦截或完整 `summary.json` 记录时使用，即下面"调用与验收流程"和"入口"。
+- 各通道的任务书要求、拆分规则、验收纪律、失败处理都一样。
+
+## 会话轮换：不要往同一个会话里连续堆活
+
+一个会话的上下文越长，模型越容易降智：漏看指令、重复已做的事、自相矛盾（2026-12 发现一个经 dsh-baton 反复续派的 DeepSeek 会话累计消耗近 5 亿 token，降智明显）。所以：
+
+- **一个会话 = 一个任务**。新任务开新会话，不顺手发给刚干完活的会话。dsh-baton 新任务一律传 `new_session: true`，否则它会自动复用同一文件夹里空闲的旧会话。
+- **不连续发一串消息**。几件相关的事合成一份任务书一次发；互不依赖的拆成几个会话并行发。不要用 `mode: followup` 往同一个会话排队多条消息。
+- **续做/返工有上限**：同一任务在原会话里返工最多 2 轮；还没做好，或要接着做下一阶段，就让它写交接便签（或由主代理把已确认的事实写进新任务书），开新会话接着做。
+- **Desktop 子会话按量换**：每次收到回报调一次 `get_usage`，Messages 超过 20 万 token 或 `percentUsed` 超过 40% 就换新会话（与 `session-orchestration` 的拆分规则一致）。做完的会话归档。
+- **dsh-baton 会话看不到用量，按次数换**：同一个 Harness 会话累计收到 3 条以上消息（含返工）就不再续派，改开新会话。
 
 ## 调用与验收流程
 
-以下第 1–3 步是 runner 的做法，dsh-baton 的做法见 `$SKILL/reference/dsh-baton.md`；第 4、5 步两条通道都适用。
+以下第 1–3 步是 runner 的做法，Desktop 子会话和 dsh-baton 的做法见各自的 reference；第 4、5 步所有通道都适用。
 
 1. 任务文件写在调用方工作区：`work/tasks/<任务名>.txt`；运行记录放 `work/worker-runs`。runner 给每次运行生成独立目录，多个主代理同时调用不会冲突。
 2. 后台运行 runner（Claude 用 Bash `run_in_background`），不要用前台命令等待。
@@ -136,8 +147,8 @@ Windows 上：
 
 ## 其他执行方式（按需读）
 
-- 经 dsh-baton 派 DeepSeek（默认通道）：读 `$SKILL/reference/dsh-baton.md`。
-- 需要多轮、用户能打开查看插话的工作（持续 SSH 排查、陪用户在界面上操作），且主代理在 Claude Desktop：读 `$SKILL/reference/desktop-session.md`。
+- 主代理在 Claude Desktop，派 DeepSeek（优先通道）：读 `$SKILL/reference/desktop-session.md`。
+- 需要子代理，或主代理不在 Claude Desktop，经 dsh-baton 派 DeepSeek：读 `$SKILL/reference/dsh-baton.md`。
 - 要找 Claude CLI 做独立评审：读 `$SKILL/reference/claude-review.md`。
 - 要找 Codex 做评审或备用执行：读 `$SKILL/reference/codex.md`。
 
