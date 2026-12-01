@@ -1,6 +1,6 @@
 # Desktop 子会话：换成 DeepSeek 等其他模型（仅 Claude Desktop）
 
-适用场景：主代理在 Claude Desktop 时，派 DeepSeek 的优先通道——一次性批量任务和多轮、边做边看的工作（持续 SSH 排查和改设置、陪用户在界面上一步步操作）都用它。主会话能用 `get_usage` 看子会话的上下文用量、用 `list_events` 看它的过程，用户也能打开、查看、插话。只有任务需要调用子代理（Harness 的子代理 / Agent Teams）时才改经 dsh-baton（`$SKILL/reference/dsh-baton.md`）；两者都不可用时用 runner。Claude 子会话默认用主会话的模型，换渠道由用户决定。
+适用场景：仅当用户明确要求开 Desktop 子会话，或任务需要审图、设计定稿、截图验收这类 Claude 视觉判断时使用。默认的 DeepSeek 任务走 dsh-baton（`$SKILL/reference/dsh-baton.md`）。视觉类任务只在用户发言的回合把能开的会话一次开齐；用户不在电脑前时不用 Desktop，改由 dsh-baton 派 DeepSeek。主会话能用 `get_usage` 看子会话的上下文用量、用 `list_events` 看它的过程，用户也能打开、查看、插话。两者都不可用时用 runner。Claude 子会话默认用主会话的模型，换渠道由用户决定。
 
 前提：用 CC Switch 之类的工具给 Claude Desktop 配了额外模型（例如 DeepSeek 渠道的 `deepseek-flash`）。本机的模型 ID、effort 和实测日期记在 `$AGENT_ORCH_HOME/authorizations.md` 的"Desktop 子会话模型"表里。
 

@@ -32,7 +32,7 @@
 
 | skill | 作用 |
 |---|---|
-| **`subagent-dispatch`** | 什么时候该派活、什么时候不该；怎么写便宜模型不会读歪的任务书；怎么验收。附带 `run_worker.py`，一个 runner 同时支持 **DeepSeek Harness**、**Claude CLI**、**Codex**：每次运行都留下证据（`task.txt`、`request.json`、日志、`summary.json`），从不自动重跑、也不自动换模型。在 Claude Desktop 里派 DeepSeek 优先开 DeepSeek 模型的 Desktop 子会话（主会话能看到它的上下文用量）；需要子代理，或不在 Claude Desktop（Claude CLI / Codex / Antigravity）时，经 [dsh-baton](https://github.com/JialaoLiu/dsh-baton) 交给 Harness 桌面端，runner 作后备。不论哪条通道都是一个会话一个任务，到量换新会话，不往同一个会话连续堆活。还附带 `check_progress.py`，扫子代理的命令记录，找出不可逆（L3）操作和对受保护路径的写操作。 |
+| **`subagent-dispatch`** | 什么时候该派活、什么时候不该；怎么写便宜模型不会读歪的任务书；怎么验收。附带 `run_worker.py`，一个 runner 同时支持 **DeepSeek Harness**、**Claude CLI**、**Codex**：每次运行都留下证据（`task.txt`、`request.json`、日志、`summary.json`），从不自动重跑、也不自动换模型。派 DeepSeek 默认经 [dsh-baton](https://github.com/JialaoLiu/dsh-baton) 交给 Harness 桌面端：一次派小、能拆就拆，大任务打开智能体协作（`team: true`）；只有用户要求，或需要审图、设计定稿、截图验收这类 Claude 视觉判断时才开 Desktop 子会话，且只在用户发言的回合一次开齐；runner 作后备。不论哪条通道都是一个会话一个任务，到量换新会话，不往同一个会话连续堆活。还附带 `check_progress.py`，扫子代理的命令记录，找出不可逆（L3）操作和对受保护路径的写操作。 |
 | **`session-orchestration`** | 跨多个会话的长任务怎么协作：一个**主会话**负责和你沟通，**子会话**和子代理通过文件回报；L0–L3 风险级别决定谁能做什么；收件箱和索引让新会话只读少量文档就能接手；主会话上下文太大时按**换届流程**交给新会话。 |
 
 ### 亮点

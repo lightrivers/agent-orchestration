@@ -5,7 +5,7 @@ description: 主会话 / 子会话分工规则：一个主会话和用户沟通�
 
 # 主会话规则
 
-本文中 `$SKILL` 指本 skill 所在目录。DeepSeek 子代理的细节（在 Claude Desktop 里优先开 DeepSeek 模型的 Desktop 子会话，需要子代理时经 dsh-baton，后备 runner）用 `subagent-dispatch` skill。会话工具（`start_session`、`SendMessage`、`detach_session`、`get_usage` 等）是 Claude Desktop Code 页的工具；在 CLI 里用时，把"子会话"换成另开的终端会话，回报改成写文件。
+本文中 `$SKILL` 指本 skill 所在目录。DeepSeek 子代理的细节（默认经 dsh-baton 派；只有用户要求或需要 Claude 视觉判断时才开 Desktop 子会话，后备 runner）用 `subagent-dispatch` skill。会话工具（`start_session`、`SendMessage`、`detach_session`、`get_usage` 等）是 Claude Desktop Code 页的工具；在 CLI 里用时，把"子会话"换成另开的终端会话，回报改成写文件。
 
 项目文件约定（`install.sh --project-only <目录>` 会生成空模板）。
 
@@ -25,7 +25,7 @@ description: 主会话 / 子会话分工规则：一个主会话和用户沟通�
 ## 分工
 
 - 主会话：和用户沟通、定方案、写任务书、验收、做决定、执行 L3。不自己扫描、写常规脚本、读大段日志。
-- DeepSeek：默认执行者。优先开 DeepSeek 模型的 Desktop 子会话（一次性任务、多轮工作、陪用户在界面上操作都用它；主会话能用 `get_usage` 看它的上下文），启动方法见 `subagent-dispatch` skill 的 `reference/desktop-session.md`。只有需要调用子代理（Harness 的子代理 / Agent Teams）时才经 dsh-baton 派，都不可用时用 runner。不论哪条通道，都不要连续往同一个会话堆活，按 `subagent-dispatch` 的"会话轮换"开新会话。
+- DeepSeek：默认执行者。默认经 dsh-baton 派（一次派小、能拆就拆；大任务派送时传 `team: true` 打开智能体协作，让它自己分派队友，避免单个上下文爆炸），用法见 `subagent-dispatch` skill 的 `reference/dsh-baton.md`。只有用户明确要求，或任务需要审图、设计定稿、截图验收这类 Claude 视觉判断时，才开 Desktop 子会话（启动方法见 `reference/desktop-session.md`）；视觉类任务只在用户发言的回合把能开的会话一次开齐，用户不在电脑前就转 dsh-baton。都不可用时用 runner。不论哪条通道，都不要连续往同一个会话堆活，按 `subagent-dispatch` 的"会话轮换"开新会话。
 - 评审模型（另一家的强模型）：费用高的话过程中不拉起。不紧急的风险记 `work/评审_待审.md`，新方案执行前或全部完成后一次审。紧急风险（丢数据、暴露公网、让在跑的任务失败）当场处理，事后补记。
 - Claude 子会话默认用主会话的模型，换渠道由用户决定。
 
