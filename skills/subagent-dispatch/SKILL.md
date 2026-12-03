@@ -16,6 +16,7 @@ Claude Code、Codex 或 Antigravity 作为主代理时都按本文件执行。
 
 - **主代理**：规划、拆分任务、写任务书、审核产物、做决定，对最终结果负责。
 - **DeepSeek**：默认执行者，批量处理边界清楚的低、中难度任务。
+- **Codex**：双角色——高难度后端核心实现（复杂重构、并发与一致性、性能等 DeepSeek 做不了的部分），以及重要方案的对抗性终审（只读，问题只分【挡上线】/【建议】）。常规施工仍交 DeepSeek。
 - **评审**：重要方案在实施前交另一个模型独立评审。Claude 主代理找 Codex，Codex 主代理找 Claude CLI；也可以按需找同模型复核，但要在报告中标明。
 
 ## 什么时候应该委派
@@ -100,6 +101,11 @@ python3 -B $R claude ... --max-budget-usd 1                 # 可选：设 CLI �
 python3 -B $R codex --cwd work/reviews/X --task-file work/tasks/X.txt --runs-dir work/worker-runs --sandbox read-only
 # Codex 备用执行：只能写 --cwd
 python3 -B $R codex --cwd work/X --task-file work/tasks/X.txt --runs-dir work/worker-runs
+# Codex 零消耗自检：只跑 --version 和 login status，不发模型请求
+python3 -B $R codex --check
+# Codex 派活：注入施工 / 终审规则（review 自动只读）
+python3 -B $R codex --cwd work/X --task-file work/tasks/X.txt --runs-dir work/worker-runs --preset work
+python3 -B $R codex --cwd work/reviews/X --task-file work/tasks/X.txt --runs-dir work/worker-runs --preset review
 # 通用选项
 python3 -B $R <worker> ... --resume <session_id>            # 续做（Claude 续审需先获授权）
 python3 -B $R <worker> ... --schema work/tasks/X.schema.json # 结构化输出（Codex / Claude）

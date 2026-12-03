@@ -560,4 +560,172 @@ class RunnerTests(unittest.TestCase):
   self.assertIn('skipped',m.archive_session('codex','t1',os.environ))
   self.assertEqual(m.archive_session('deepseek','session-missing',os.environ)['moved'],[])
 
+ CODEX_EVENTS=[{'type':'thread.started','thread_id':'t1'},
+  {'type':'item.completed','item':{'type':'agent_message','text':'{"ok":true}'}},
+  {'type':'turn.completed','usage':{}}]
+ def _mock_codex_popen(self,events=None):
+  text='\n'.join(json.dumps(e,ensure_ascii=False) for e in (events or self.CODEX_EVENTS))+'\n'
+  seen={}
+  class Proc:
+   pid=4242
+   def __init__(self,cmd,**kwargs):
+    seen['cmd']=cmd; kwargs['stdout'].write(text); kwargs['stdout'].flush()
+   def wait(self,timeout=None): return 0
+   def poll(self): return 0
+  return seen,patch.object(m.subprocess,'Popen',Proc)
+ def _codex_run(self,root,extra,runs='runs',popen=None):
+  cli=root/'codex.exe'; cli.write_bytes(b'')
+  task=root/'task.txt'; task.write_text('实现 X。\n',encoding='utf-8')
+  args=['codex','--cwd',str(root),'--task-file',str(task),'--runs-dir',str(root/runs),'--cli',str(cli)]+extra
+  with popen:
+   return self._run(args),next((root/runs).glob('*/summary.json'))
+ def test_codex_preset_work_appends_rules(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   root=Path(tmp).resolve(); seen,popen=self._mock_codex_popen()
+   rc,summary_path=self._codex_run(root,['--preset','work'],popen=popen)
+   self.assertEqual(rc,0)
+   expected='实现 X。\n\n'+m.CODEX_WORK_RULES
+   self.assertEqual(seen['cmd'][-1],expected)
+   self.assertEqual(summary_path.parent.joinpath('task.txt').read_text(encoding='utf-8'),expected)
+   request=json.loads(summary_path.parent.joinpath('request.json').read_text())
+   summary=json.loads(summary_path.read_text())
+   self.assertEqual(request['preset'],'work'); self.assertEqual(summary['preset'],'work')
+   self.assertEqual(request['sandbox'],'workspace-write')
+   self.assertEqual(request['requested_model'],'gpt-6-astra')
+ def test_codex_preset_review_forces_readonly_and_prepends_rules(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   root=Path(tmp).resolve(); seen,popen=self._mock_codex_popen()
+   rc,summary_path=self._codex_run(root,['--preset','review'],popen=popen)
+   self.assertEqual(rc,0)
+   expected=m.CODEX_REVIEW_RULES+'\n\n实现 X。\n'
+   self.assertEqual(seen['cmd'][-1],expected)
+   self.assertIn('sandbox_mode="read-only"',seen['cmd'])
+   request=json.loads(summary_path.parent.joinpath('request.json').read_text())
+   self.assertEqual((request['preset'],request['sandbox']),('review','read-only'))
+ def test_codex_without_preset_keeps_original_task_and_meta(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   root=Path(tmp).resolve(); seen,popen=self._mock_codex_popen()
+   rc,summary_path=self._codex_run(root,[],popen=popen)
+   self.assertEqual(rc,0)
+   self.assertEqual(seen['cmd'][-1],'实现 X。\n')
+   request=json.loads(summary_path.parent.joinpath('request.json').read_text())
+   self.assertNotIn('preset',request)
+   self.assertEqual((request['sandbox'],request['requested_model'],request['requested_effort']),
+                    ('workspace-write','gpt-6-astra','high'))
+ def test_codex_preset_review_rejects_workspace_write(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   root=Path(tmp).resolve()
+   with self.assertRaises(SystemExit),contextlib.redirect_stderr(io.StringIO()):
+    self._run(['codex','--preset','review','--sandbox','workspace-write'])
+   self.assertFalse((root/'runs').exists())
+ def test_preset_rejected_for_non_codex(self):
+  for args in (['deepseek','--preset','work'],['claude','--preset','review']):
+   with self.subTest(args=args),self.assertRaises(SystemExit),contextlib.redirect_stderr(io.StringIO()):
+    self._run(args)
+ def test_codex_model_slots_from_config(self):
+  slots={'codex':{'default_model':'slot-default','work_model':'slot-work','review_model':'slot-review','effort':'medium'}}
+  (self.config_home/'config.json').write_text(json.dumps(slots))
+  cases=[([],'slot-default','medium'),(['--preset','work'],'slot-work','medium'),
+   (['--preset','review'],'slot-review','medium'),(['--preset','work','--model','explicit-model'],'explicit-model','medium'),
+   (['--preset','work','--effort','low'],'slot-work','low')]
+  for index,(extra,model,effort) in enumerate(cases):
+   with self.subTest(extra=extra),tempfile.TemporaryDirectory() as tmp:
+    root=Path(tmp).resolve(); seen,popen=self._mock_codex_popen()
+    rc,summary_path=self._codex_run(root,extra,runs='runs%d'%index,popen=popen)
+    self.assertEqual(rc,0)
+    request=json.loads(summary_path.parent.joinpath('request.json').read_text())
+    self.assertEqual((request['requested_model'],request['requested_effort']),(model,effort))
+  (self.config_home/'config.json').write_text(json.dumps({'codex':{'default_model':'fallback-only','effort':'high'}}))
+  with tempfile.TemporaryDirectory() as tmp:
+   root=Path(tmp).resolve(); seen,popen=self._mock_codex_popen()
+   self._codex_run(root,['--preset','work'],popen=popen)
+   self.assertIn('--model',seen['cmd']); self.assertEqual(seen['cmd'][seen['cmd'].index('--model')+1],'fallback-only')
+ def test_find_windows_store_codex_picks_latest_and_ignores_runtime(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   apps=Path(tmp)
+   def package(name,exe=True):
+    resources=apps/name/'app'/'resources'; resources.mkdir(parents=True)
+    if exe: (resources/'codex.exe').write_bytes(b'')
+   package('OpenAI.Codex_26.999.1.0_x64__2p2nqsd0c76g0')
+   package('OpenAI.Codex_26.1123.12889.0_x64__2p2nqsd0c76g0')
+   package('OpenAI.Codex_26.1123.9999.0_x64__2p2nqsd0c76g0')
+   package('openai.codex_26.1000.1.0_x64__2p2nqsd0c76g0')
+   package('OpenAI.CodexPrimaryRuntime.v26-1201-1055-0_x64__2p2nqsd0c76g0')  # decoy: has an exe but wrong prefix
+   package('OpenAI.Codex_26.1300.1.0_x64__2p2nqsd0c76g0',exe=False)         # decoy: no codex.exe
+   expected=apps/'OpenAI.Codex_26.1123.12889.0_x64__2p2nqsd0c76g0'/'app'/'resources'/'codex.exe'
+   self.assertEqual(Path(m.find_windows_store_codex(apps)),expected)
+   self.assertIsNone(m.find_windows_store_codex(apps/'missing'))
+   empty=apps/'empty'; empty.mkdir()
+   self.assertIsNone(m.find_windows_store_codex(empty))
+ def test_find_windows_store_codex_falls_back_to_registry(self):
+  candidates=[((26,1123,9999,0),Path(r'C:\old\codex.exe')),((26,1123,12889,0),Path(r'C:\new\codex.exe'))]
+  with patch.object(m,'_scan_windows_store_codex',return_value=[]), \
+    patch.object(m,'_registry_windows_store_codex',return_value=candidates):
+   self.assertEqual(m.find_windows_store_codex(),str(Path(r'C:\new\codex.exe')))
+  with patch.object(m,'_scan_windows_store_codex',return_value=[]),patch.object(m,'_registry_windows_store_codex',return_value=[]):
+   self.assertIsNone(m.find_windows_store_codex())
+ def test_resolve_cli_recovers_stale_windows_store_path(self):
+  detected=r'C:\Program Files\WindowsApps\OpenAI.Codex_26.1201.1.0_x64__x\app\resources\codex.exe'
+  stale={'cli':{'codex':r'C:\Program Files\WindowsApps\OpenAI.Codex_26.1117.4957.0_x64__x\app\resources\codex.exe'}}
+  (self.config_home/'config.json').write_text(json.dumps(stale))
+  env={'AGENT_ORCH_HOME':str(self.config_home)}
+  with patch.object(m.sys,'platform','win32'),patch.object(m,'find_windows_store_codex',return_value=detected):
+   self.assertEqual(m.resolve_cli('codex',env=env),(detected,'windows-store-auto'))
+   self.assertFalse(m.is_windows_store_codex_path(r'C:\Tools\codex.exe'))
+   self.assertTrue(m.is_windows_store_codex_path(r'C:\Program Files\WindowsApps\OpenAI.Codex_1.0_x64__x\app\resources\codex.exe'))
+  (self.config_home/'config.json').write_text('{}')
+  with patch.object(m.sys,'platform','win32'),patch.object(m,'find_windows_store_codex',return_value=detected):
+   shim=str(self.config_home/'codex.cmd')
+   with patch.object(m.shutil,'which',return_value=shim):
+    self.assertEqual(m.resolve_cli('codex',env=env),(detected,'windows-store-auto'))
+   with patch.object(m.shutil,'which',return_value=None):
+    self.assertEqual(m.resolve_cli('codex',env=env),(detected,'windows-store-auto'))
+   real=str(self.config_home/'codex.exe')
+   with patch.object(m.shutil,'which',return_value=real):
+    self.assertEqual(m.resolve_cli('codex',env=env),(real,'path'))
+  # A non-Store config path is not second-guessed even when it is missing.
+  (self.config_home/'config.json').write_text(json.dumps({'cli':{'codex':r'D:\Tools\codex.exe'}}))
+  with patch.object(m.sys,'platform','win32'),patch.object(m,'find_windows_store_codex',return_value=detected):
+   self.assertEqual(m.resolve_cli('codex',env=env),(r'D:\Tools\codex.exe','config'))
+ def test_codex_check_without_task_args(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   root=Path(tmp); cli=root/'codex.exe'; cli.write_bytes(b'')
+   replies=[subprocess.CompletedProcess([],0,'codex-cli 0.120.0\n',''),
+            subprocess.CompletedProcess([],1,'Not logged in\n','')]
+   stdout=io.StringIO()
+   with patch.object(m,'resolve_cli',return_value=(str(cli),'config')), \
+     patch.object(m.subprocess,'run',side_effect=replies) as run, \
+     patch.object(sys,'argv',['run_worker.py','codex','--check']),contextlib.redirect_stdout(stdout):
+    self.assertEqual(m.main(),0)
+   report=json.loads(stdout.getvalue())
+   self.assertEqual((report['ok'],report['provider'],report['cli_source']),(True,'codex','config'))
+   self.assertEqual((report['cli_path'],report['version'],report['login_status'],report['login_exit_code']),
+                    (str(cli),'codex-cli 0.120.0','Not logged in',1))
+   self.assertIsNone(report['error'])
+   self.assertEqual([call.args[0] for call in run.call_args_list],[[str(cli),'--version'],[str(cli),'login','status']])
+ def test_codex_check_fails_offline_for_missing_or_batch_cli(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   root=Path(tmp)
+   for cli,expected in ((root/'missing.exe','CLI missing'),(root/'codex.cmd','.cmd')):
+    if cli.suffix=='.cmd': cli.write_text('@echo off\n')
+    stdout=io.StringIO()
+    with patch.object(m.subprocess,'run') as run,patch.object(sys,'argv',['run_worker.py','codex','--check','--cli',str(cli)]), \
+      contextlib.redirect_stdout(stdout):
+     self.assertEqual(m.main(),1)
+    report=json.loads(stdout.getvalue())
+    self.assertFalse(report['ok']); self.assertIn(expected,report['error'])
+    run.assert_not_called()
+ def test_codex_check_fails_when_version_command_fails(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   cli=Path(tmp)/'codex.exe'; cli.write_bytes(b'')
+   replies=[subprocess.CompletedProcess([],1,'','broken\n'),
+            subprocess.CompletedProcess([],0,'Logged in\n','')]
+   stdout=io.StringIO()
+   with patch.object(m.subprocess,'run',side_effect=replies),patch.object(sys,'argv',['run_worker.py','codex','--check','--cli',str(cli)]), \
+     contextlib.redirect_stdout(stdout):
+    self.assertEqual(m.main(),1)
+   report=json.loads(stdout.getvalue())
+   self.assertFalse(report['ok']); self.assertIn('--version exited 1',report['error'])
+   self.assertEqual(report['login_exit_code'],0)
+
 if __name__=='__main__': unittest.main(verbosity=2)

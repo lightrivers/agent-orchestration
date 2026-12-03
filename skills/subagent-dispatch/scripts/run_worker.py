@@ -6,6 +6,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import subprocess
@@ -32,10 +33,115 @@ DSH_PLUGIN_PROVIDER_ROUTES = {'dsh-opencode-go': ('opencode-go', 'opencode-go')}
 # Total / no-output limits in seconds. The cheap Codex relay is slow, so it gets the longest budget.
 DEFAULT_TIMEOUT = {'codex': 3600, 'deepseek': 600, 'claude': 600}
 DEFAULT_IDLE_TIMEOUT = {'codex': 900, 'deepseek': 300, 'claude': 300}
+# Standing rules injected by --preset. They live here, not in the task file, so every dispatch
+# starts from the same contract and the caller only writes task-specific content.
+CODEX_WORK_RULES = '规则：只做任务写明的，不顺手加功能；接口已定死的不改。任务里的事实和代码或数据对不上时，先停下来指出。不装依赖、不提交、不推送。最后用中文交回：改了哪些文件、怎么测的、测试结果。'
+CODEX_REVIEW_RULES = '你是终审，只看不改。若是 git 仓库，先用 git status 和 git diff（含未跟踪的新文件）看清全部改动，必要时跑测试，对照验收标准逐条审查。问题只分两级：【挡上线】= 会算错钱、丢数据、越权、发错消息、让发布出事故，且说得清怎么发生；其他都是【建议】，不挡上线。中文输出：先写结论（通过 / 不通过），再列两级问题。'
 
 
 def save(path, data):
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+
+
+def _codex_store_version(name):
+    """Version tuple from OpenAI.Codex_26.1123.12889.0_x64__...; () when unparsable."""
+    match = re.search(r'_(\d+(?:\.\d+)*)_', name)
+    return tuple(int(part) for part in match.group(1).split('.')) if match else ()
+
+
+def _newest_codex(candidates):
+    # Natural sort: 26.1123.12889.0 > 26.1123.9999.0, unlike string ordering.
+    return str(max(candidates, key=lambda item: item[0])[1]) if candidates else None
+
+
+def _scan_windows_store_codex(root):
+    try:
+        entries = list(Path(root).iterdir())
+    except OSError:
+        return []
+    found = []
+    for entry in entries:
+        if not entry.name.lower().startswith('openai.codex_'):
+            continue
+        exe = entry / 'app' / 'resources' / 'codex.exe'
+        try:
+            if not exe.is_file():
+                continue
+        except OSError:
+            continue
+        found.append((_codex_store_version(entry.name), exe))
+    return found
+
+
+def _registry_windows_store_codex():
+    """Read Store install locations from the per-user package repository.
+
+    Standard users usually cannot list WindowsApps (ACL), but the AppModel repository records
+    each package's PackageRootFolder, which is readable. Used only as a fallback.
+    """
+    if sys.platform != 'win32':
+        return []
+    try:
+        import winreg
+    except ImportError:
+        return []
+    key_path = (r'Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion'
+                r'\AppModel\Repository\Packages')
+    try:
+        parent = winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path)
+    except OSError:
+        return []
+    found = []
+    try:
+        index = 0
+        while True:
+            try:
+                name = winreg.EnumKey(parent, index)
+            except OSError:
+                break
+            index += 1
+            if not name.lower().startswith('openai.codex_'):
+                continue
+            try:
+                with winreg.OpenKey(parent, name) as package:
+                    root_folder = winreg.QueryValueEx(package, 'PackageRootFolder')[0]
+            except OSError:
+                continue
+            if not isinstance(root_folder, str) or not root_folder:
+                continue
+            exe = Path(root_folder) / 'app' / 'resources' / 'codex.exe'
+            try:
+                if not exe.is_file():
+                    continue
+            except OSError:
+                continue
+            found.append((_codex_store_version(name), exe))
+    finally:
+        parent.Close()
+    return found
+
+
+def find_windows_store_codex(windows_apps_dir=None):
+    """Return the newest Store-installed codex.exe under WindowsApps, or None.
+
+    Store packages live in versioned folders such as
+    ``OpenAI.Codex_26.1123.12889.0_x64__2p2nqsd0c76g0``; every Store update adds a new folder and
+    removes the old one, so a path pinned in config.json goes stale. Only names starting with
+    ``OpenAI.Codex_`` are considered, which excludes the primary-runtime package
+    (``OpenAI.CodexPrimaryRuntime.v26-1201-1055-0_...``). When WindowsApps listing is denied,
+    the per-user package repository provides the same install folders. None when neither works.
+    """
+    if windows_apps_dir is not None:
+        return _newest_codex(_scan_windows_store_codex(windows_apps_dir))
+    root = Path(os.environ.get('ProgramFiles', r'C:\Program Files')) / 'WindowsApps'
+    return _newest_codex(_scan_windows_store_codex(root) + _registry_windows_store_codex())
+
+
+def is_windows_store_codex_path(path):
+    """True for ...\\WindowsApps\\OpenAI.Codex_<version>_... paths (the Store layout)."""
+    parts = [part.lower() for part in Path(str(path).replace('\\', '/')).parts]
+    return any(part == 'windowsapps' and parts[i + 1].startswith('openai.codex_')
+               for i, part in enumerate(parts[:-1]))
 
 
 def resolve_cli(provider, explicit=None, env=os.environ):
@@ -48,16 +154,18 @@ def resolve_cli(provider, explicit=None, env=os.environ):
         from_env = env.get(env_name)
         if from_env:
             return str(Path(from_env).expanduser()), 'env'
-    config_home = Path(env.get('AGENT_ORCH_HOME')
-                       or str(Path.home() / '.config/agent-orchestration')).expanduser()
-    try:
-        config = json.loads((config_home / 'config.json').read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        config = None
+    config = load_config(env)
     if isinstance(config, dict) and isinstance(config.get('cli'), dict):
         configured = config['cli'].get(key)
         if isinstance(configured, str) and configured:
-            return str(Path(configured).expanduser()), 'config'
+            configured_path = Path(configured).expanduser()
+            # A Store update changes the version folder and deletes the old one; recover silently.
+            if (key == 'codex' and sys.platform == 'win32'
+                    and not configured_path.is_file() and is_windows_store_codex_path(configured_path)):
+                detected = find_windows_store_codex()
+                if detected:
+                    return detected, 'windows-store-auto'
+            return str(configured_path), 'config'
     if key == 'deepseek':
         if sys.platform == 'darwin':
             return str(Path(DSH_DESKTOP_CLI).expanduser()), 'desktop-managed-cli'
@@ -65,7 +173,14 @@ def resolve_cli(provider, explicit=None, env=os.environ):
     if key == 'codex':
         if sys.platform == 'darwin':
             return str(Path(CODEX).expanduser()), 'default'
-        return str(Path(shutil.which('codex', path=env.get('PATH')) or 'codex').expanduser()), 'path'
+        discovered = shutil.which('codex', path=env.get('PATH'))
+        # npm installs put a codex.cmd shim on PATH; the runner cannot use it for multi-line tasks.
+        if sys.platform == 'win32' and (not discovered
+                                        or Path(discovered).suffix.lower() in ('.cmd', '.bat')):
+            detected = find_windows_store_codex()
+            if detected:
+                return detected, 'windows-store-auto'
+        return str(Path(discovered or 'codex').expanduser()), 'path'
     if key == 'claude':
         discovered = shutil.which('claude', path=env.get('PATH'))
         if sys.platform == 'darwin':
@@ -303,6 +418,15 @@ def config_home(env):
     return Path(env.get('AGENT_ORCH_HOME') or str(Path.home() / '.config/agent-orchestration')).expanduser()
 
 
+def load_config(env):
+    """Return config.json as a dict; None when missing, unreadable or malformed."""
+    try:
+        config = json.loads((config_home(env) / 'config.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    return config if isinstance(config, dict) else None
+
+
 def claude_config_dir(env):
     return Path(env.get('CLAUDE_CONFIG_DIR') or str(Path.home() / '.claude')).expanduser()
 
@@ -427,12 +551,60 @@ def contract_error(summary, message):
     summary['contract_error'] = '; '.join(summary['contract_errors'])
 
 
-def default_model(provider):
+def codex_model_slots(config):
+    """Return config.json's 'codex' block, or {} when absent or malformed."""
+    slots = config.get('codex') if isinstance(config, dict) else None
+    return slots if isinstance(slots, dict) else {}
+
+
+def default_model(provider, config=None, preset=None):
     if provider == 'claude':
         return 'claude-opus-5-5'
     if provider == 'codex':
+        slots = codex_model_slots(config)
+        slot = 'review_model' if preset == 'review' else 'work_model' if preset == 'work' else None
+        for name in (slot, 'default_model'):
+            value = slots.get(name) if name else None
+            if isinstance(value, str) and value.strip():
+                return value.strip()
         return 'gpt-6-astra'
     return None
+
+
+def codex_self_check(cli_path, cli_source):
+    """Verify Codex locally with --version and login status only; never sends a model request."""
+    result = {'ok': False, 'provider': 'codex', 'cli_path': cli_path, 'cli_source': cli_source,
+              'version': None, 'login_status': None, 'login_exit_code': None, 'error': None}
+    target = Path(cli_path)
+    if target.suffix.lower() in ('.cmd', '.bat'):
+        result['error'] = ('codex.cmd/codex.bat cannot receive multi-line task text; point --cli or '
+                           'config.json cli.codex at the real codex.exe')
+        return result
+    if not target.is_file():
+        result['error'] = 'CLI missing: ' + cli_path
+        return result
+
+    def run(args):
+        return subprocess.run(args, capture_output=True, text=True, check=False, timeout=10)
+
+    try:
+        version = run([cli_path, '--version'])
+    except (OSError, subprocess.SubprocessError) as exc:
+        result['error'] = 'codex --version failed: ' + str(exc)
+        return result
+    result['version'] = (version.stdout or version.stderr or '').strip() or None
+    result['ok'] = version.returncode == 0
+    if version.returncode != 0:
+        result['error'] = 'codex --version exited ' + str(version.returncode)
+    try:
+        # Not logged in is normal when the relay uses an API key; record it without failing.
+        login = run([cli_path, 'login', 'status'])
+        result['login_status'] = (login.stdout or login.stderr or '').strip() or None
+        result['login_exit_code'] = login.returncode
+    except (OSError, subprocess.SubprocessError) as exc:
+        if result['error'] is None:
+            result['error'] = 'codex login status failed: ' + str(exc)
+    return result
 
 
 def parse_result(provider, raw):
@@ -578,9 +750,9 @@ def wait_with_idle(proc, run, timeout, idle_timeout):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('provider', choices=['deepseek', 'dsh', 'codex', 'claude'])
-    p.add_argument('--cwd', required=True, type=Path)
-    p.add_argument('--task-file', required=True, type=Path)
-    p.add_argument('--runs-dir', required=True, type=Path)
+    p.add_argument('--cwd', type=Path, help='Working directory; required unless --check')
+    p.add_argument('--task-file', type=Path, help='Task text file; required unless --check')
+    p.add_argument('--runs-dir', type=Path, help='Evidence directory; required unless --check')
     p.add_argument('--timeout', type=float, help='Total seconds; default per provider (codex 3600)')
     p.add_argument('--idle-timeout', type=float, help='Stop if stdout/stderr stay silent this long; 0 disables')
     p.add_argument('--resume', help='Continue an earlier session ID (Codex: thread_id from summary.json)')
@@ -593,17 +765,46 @@ def main():
     p.add_argument('--max-budget-usd', type=float, help='Claude only; optional CLI-estimated stop threshold, unset by default')
     p.add_argument('--patch', type=Path, help='DeepSeek per-task config; default dsh-task.patch.yml '
                    'plus the model currently picked in DSH Desktop')
-    p.add_argument('--sandbox', choices=['read-only', 'workspace-write'], default='workspace-write',
-                   help='Codex only; writes limited to --cwd')
+    p.add_argument('--sandbox', choices=['read-only', 'workspace-write'], default=None,
+                   help='Codex only; writes limited to --cwd (review preset defaults to read-only)')
+    p.add_argument('--preset', choices=['work', 'review'],
+                   help='Codex only: prepend/append work or adversarial review rules')
+    p.add_argument('--check', action='store_true',
+                   help='Codex only: verify local CLI path, version and login status without calling any model')
     p.add_argument('--ephemeral', action='store_true', help='Codex only: do not persist the session (disables --resume)')
     p.add_argument('--keep-session', action='store_true',
                    help='DeepSeek/Claude: leave the session where desktop apps list it instead of archiving it')
     a = p.parse_args()
     if a.provider == 'dsh':
         a.provider = 'deepseek'
-    a.model = a.model or default_model(a.provider)
-    if a.provider == 'codex':
-        a.effort = a.effort or 'high'
+    if a.preset and a.provider != 'codex':
+        p.error('--preset applies only to codex')
+    if a.check and a.provider != 'codex':
+        p.error('--check applies only to codex')
+    if a.provider != 'codex':
+        if a.sandbox is not None or a.ephemeral:
+            p.error('--sandbox and --ephemeral apply only to codex')
+    elif a.preset == 'review':
+        if a.sandbox == 'workspace-write':
+            p.error('--preset review requires read-only sandbox')
+        a.sandbox = a.sandbox or 'read-only'
+    else:
+        a.sandbox = a.sandbox or 'workspace-write'
+    env = os.environ.copy()
+    if a.check:
+        cli_path, cli_source = resolve_cli(a.provider, a.cli, env)
+        checked = codex_self_check(cli_path, cli_source)
+        print(json.dumps(checked, ensure_ascii=False, indent=2), flush=True)
+        return 0 if checked['ok'] else 1
+    config = load_config(env)
+    a.model = a.model or default_model(a.provider, config, a.preset)
+    if a.provider == 'codex' and a.effort is None:
+        configured_effort = codex_model_slots(config).get('effort')
+        if configured_effort and configured_effort not in ('low', 'medium', 'high', 'xhigh'):
+            p.error('config.json codex.effort must be low, medium, high or xhigh')
+        a.effort = configured_effort or 'high'
+    if a.cwd is None or a.task_file is None or a.runs_dir is None:
+        p.error('--cwd, --task-file and --runs-dir are required unless --check is used')
     if a.provider == 'claude':
         a.effort = a.effort or 'medium'
         a.stream = True  # Progress prevents idle timeout from killing a silent JSON response.
@@ -622,8 +823,6 @@ def main():
     patch_explicit = a.patch is not None
     if a.provider == 'deepseek' and not a.patch:
         a.patch = DSH_DEFAULT_PATCH
-    if a.provider != 'codex' and (a.sandbox != 'workspace-write' or a.ephemeral):
-        p.error('--sandbox and --ephemeral apply only to codex')
     if a.provider == 'deepseek' and (a.tools or a.schema or a.model):
         p.error('Tool, schema and model flags do not apply to deepseek')
     if a.effort and a.provider not in ('codex', 'claude'):
@@ -645,7 +844,10 @@ def main():
     task = a.task_file.expanduser().resolve(strict=True).read_text(encoding='utf-8')
     if not task.strip():
         p.error('Task must not be empty')
-    env = os.environ.copy()
+    if a.preset == 'review':
+        task = CODEX_REVIEW_RULES + '\n\n' + task
+    elif a.preset == 'work':
+        task = task.rstrip() + '\n\n' + CODEX_WORK_RULES
     cli_path, cli_source = resolve_cli(a.provider, a.cli, env)
     deepseek_source = selection = None
     key_env = 'DEEPSEEK_API_KEY'
@@ -784,6 +986,8 @@ def main():
         meta['requested_effort'] = a.effort
         meta['sandbox'] = a.sandbox
         meta['ephemeral'] = a.ephemeral
+        if a.preset:
+            meta['preset'] = a.preset
     if a.resume and a.provider in ('deepseek', 'claude'):
         meta['session_restore'] = restore_session(a.provider, a.resume, env)
     save(run / 'request.json', meta)
