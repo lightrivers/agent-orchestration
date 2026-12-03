@@ -1,12 +1,16 @@
-# Desktop 子会话：换成 DeepSeek 等其他模型（仅 Claude Desktop）
+# Desktop 子会话（仅限 Claude Desktop 专属按需）
 
-适用场景：仅当用户明确要求开 Desktop 子会话，或任务需要审图、设计定稿、截图验收这类 Claude 视觉判断时使用。默认的 DeepSeek 任务走 dsh-baton（`$SKILL/reference/dsh-baton.md`）。视觉类任务只在用户发言的回合把能开的会话一次开齐；用户不在电脑前时不用 Desktop，改由 dsh-baton 派 DeepSeek。主会话能用 `get_usage` 看子会话的上下文用量、用 `list_events` 看它的过程，用户也能打开、查看、插话。两者都不可用时用 runner。Claude 子会话默认用主会话的模型，换渠道由用户决定。
+适用场景：**仅限 Claude Desktop**（Antigravity / Codex 不适用）。常规施工一律经 `dsh-baton` 派 DeepSeek（`$SKILL/reference/dsh-baton.md`）；只有用户明确要求，或在 Claude Desktop 下确需另开并行 Claude 会话做审图、设计定稿、截图验收等视觉判断时才用。视觉类任务只在用户发言的回合把能开的会话一次开齐；用户不在电脑前时不开 Desktop 子会话，改由 `dsh-baton` 派 DeepSeek。主会话能用 `get_usage` 看子会话上下文用量、用 `list_events` 看过程，用户也能打开、查看、插话。Claude 子会话默认用主会话的模型，换渠道由用户决定。
 
-前提：用 CC Switch 之类的工具给 Claude Desktop 配了额外模型（例如 DeepSeek 渠道的 `deepseek-flash`）。本机的模型 ID、effort 和实测日期记在 `$AGENT_ORCH_HOME/authorizations.md` 的"Desktop 子会话模型"表里。
+前提（仅当需要把 Desktop 子会话切换到非 Claude 模型时）：用 CC Switch 给 Claude Desktop 配了额外模型（例如 DeepSeek 渠道的 `deepseek-v4.1-flash`）。本机的模型 ID、effort 和实测日期记在 `$AGENT_ORCH_HOME/authorizations.md` 的“Desktop 子会话模型”表里。
 
 ## 查当前模型 ID
 
-在 CC Switch 里重建模型后 ID 会变。查法：先看 `~/Library/Application Support/Claude-3p/configLibrary/_meta.json` 的 `appliedId`，打开它指向的配置文件，在 `inferenceModels` 里找。ID 变了要更新授权记录并请用户重新确认。
+在 CC Switch 里重建模型后 ID 会变。查法：
+- macOS：看 `~/Library/Application Support/Claude-3p/configLibrary/_meta.json` 的 `appliedId`，打开同目录对应 JSON，在 `inferenceModels` 里找。
+- Windows：看 `%LOCALAPPDATA%\Claude-3p\configLibrary\_meta.json` 的 `appliedId`，打开同目录 `<appliedId>.json`，在 `inferenceModels` 里找（看 `labelOverride`）。
+
+ID 变了要更新 `$AGENT_ORCH_HOME/authorizations.md` 并请用户重新确认。
 
 ## 启动步骤
 
