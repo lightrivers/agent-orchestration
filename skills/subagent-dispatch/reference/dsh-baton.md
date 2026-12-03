@@ -1,22 +1,22 @@
 # dsh-baton：经 DeepSeek Harness 桌面端派 DeepSeek
 
-什么时候用：默认通道。低、中难度且边界清楚的批量或脚本任务，一律经 dsh-baton 派 DeepSeek。只有用户明确要求，或任务需要审图、设计定稿、截图验收这类 Claude 视觉判断时，才改用 Desktop 子会话（`$SKILL/reference/desktop-session.md`）；用户不在电脑前时仍用 dsh-baton。
+什么时候用：**全平台默认施工通道**。在最新多 Agent 协作流程下，DeepSeek 是主力施工队（摸底老仓库出《现状简报》、按规范写前端与常规后端、写测试/脚本、按审查单修 Bug、扩写文档与批量处理），一律默认经 `dsh-baton` 派发。Claude Desktop 子会话（`$SKILL/reference/desktop-session.md`）仅限 Claude Desktop 专属按需场景（用户明确要求或确需另开并行 Claude 会话做审图/设计定稿/截图验收）；Antigravity 与 Codex 不适用 Desktop 子会话。
 
-dsh-baton（第三方，JialaoLiu/dsh-baton）是一个 MCP 服务器加一个 Harness 桌面端插件（dsh-baton-host）。主代理用 `dsh_*` 工具把任务交给 Harness，任务在 Harness 窗口里实时运行，用户能看、能插话；做完后返回最终回复、改动文件清单，以及 `checks` 的测试结果。Claude Code、Codex、Antigravity 都用同一套工具。Antigravity 在 Windows 上的终端是沙箱，起不了 runner，只能走这条通道。
+dsh-baton（第三方，JialaoLiu/dsh-baton）是一个 MCP 服务器加一个 Harness 桌面端插件（dsh-baton-host）。主代理用 `dsh_*` 工具把任务交给 Harness，任务在 Harness 窗口里实时运行，用户能看、能插话；做完后返回最终回复、改动文件清单，以及 `checks` 的测试结果。Claude Code、Antigravity（Gemini）、Codex 都用同一套工具。Antigravity 在 Windows 隔离桌面沙箱下起不了 runner（调 `pwsh` 报 `0xC0000142`），只能走这条通道。
 
 ## 前提
 
-- 主代理的工具列表里有 `dsh_send` 等 `dsh_*` 工具：dsh-baton 安装时会自动登记到 `~/.claude.json`（用户级）和 `~/.codex/config.toml`。
-- Harness 桌面端开着，dsh-baton-host 插件已加载。工具报连不上 Harness，就是没开：先请用户打开；用户不在时改走 runner。
+- 主代理的工具列表里有 `dsh_send` 等 `dsh_*` 工具（Claude Code 登记在 `~/.claude.json`，Codex 登记在 `~/.codex/config.toml`，Antigravity 在其 MCP 配置中挂载 `dsh-baton`）。
+- Harness 桌面端开着，dsh-baton-host 插件已加载。工具报连不上 Harness，就是没开：先请用户打开；非隔离桌面且用户不在时可改走 runner。
 
 ## 调用
 
-1. 任务书照常写，存到 `work/tasks/<任务名>.md` 留底。`dsh_send` 的 `message` 贴任务书全文：Harness 看不到主代理的对话，内容必须自包含。
+1. 任务书照常写，存到 `work/tasks/<任务名>.md` 留底。`dsh_send` 的 `message` 贴任务书全文：Harness 看不到主代理的对话，内容必须自包含。改老项目前，先派一次摸底任务输出半页纸《现状简报》；前后端并行前，先把定死的《接口与数据契约》和《视觉与交互规范》贴进任务书，并要求发现接口问题先停下指出、不要私自改动。
 2. `checks` 只填项目自己的测试命令（如 `python -m pytest`、`npm test`），不要填临时写的检查脚本。
-3. 等待：按 `dsh_send` 返回的 hint 做。客户端能在后台命令退出时唤醒自己的（如 Claude Code），用 hint 里的后台 wait_command；其他客户端用 `dsh_wait`。`timed_out: true` 就再调一次，不加进度说明。不要轮询 `dsh_status`。
+3. 等待：按 `dsh_send` 返回的 hint 做。客户端能在后台命令退出时唤醒自己的（如 Claude Code），用 hint 里的后台 wait_command；其他客户端（如 Antigravity）用 `dsh_wait`。`timed_out: true` 就再调一次，不加进度说明。不要轮询 `dsh_status`。
 4. 并行：没有依赖、文件不重叠的子任务各发一次 `dsh_send`（busy 会话不会被复用，每个子任务各占一个会话）；等的时候把所有 `run_ids` 一起传给 `dsh_wait`，先结束的先审。
 5. 新任务一律传 `new_session: true`：不传就会复用同一文件夹里空闲的旧会话，旧上下文越积越多（曾有一个会话因此累计近 5 亿 token，降智明显）。
-6. 续做/返工：传 `session_id` 发到原会话，它保留上下文。但同一任务最多返工 2 轮，同一个会话累计 3 条消息以上就不再续派，把已确认的事实写进新任务书开新会话。不要连续给同一个会话发一串消息，也不要用 `mode: followup` 排队多条；要说的事合成一条发。详见 `SKILL.md` 的"会话轮换"。
+6. 续做/返工：传 `session_id` 发到原会话，它保留上下文。但同一任务最多返工 **2 轮**，同一个会话累计 3 条消息以上就不再续派；2 轮还搞不定就停手重拆任务书或升级 Codex，不盲目续派。不要连续给同一个会话发一串消息，也不要用 `mode: followup` 排队多条；要说的事合成一条发。详见 `SKILL.md` 的“会话轮换”。
 7. 子代理提问（`needs_input`）：主代理能答的直接用 `dsh_answer` 答；涉及偏好或授权的，问用户。`harness-ui` 表示要在 Harness 窗口里操作，告诉用户。
 
 ## 拆分与智能体协作
