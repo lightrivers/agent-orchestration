@@ -13,8 +13,8 @@ dsh-baton（第三方，JialaoLiu/dsh-baton）是一个 MCP 服务器加一个 H
 
 1. 任务书照常写，存到 `work/tasks/<任务名>.md` 留底。`dsh_send` 的 `message` 贴任务书全文：Harness 看不到主代理的对话，内容必须自包含。改老项目前，先派一次摸底任务输出半页纸《现状简报》；前后端并行前，先把定死的《接口与数据契约》和《视觉与交互规范》贴进任务书，并要求发现接口问题先停下指出、不要私自改动。
 2. `checks` 只填项目自己的测试命令（如 `python -m pytest`、`npm test`），不要填临时写的检查脚本。
-3. 等待：按 `dsh_send` 返回的 hint 做。客户端能在后台命令退出时唤醒自己的（如 Claude Code），用 hint 里的后台 wait_command；其他客户端（如 Antigravity）用 `dsh_wait`。`timed_out: true` 就再调一次，不加进度说明。不要轮询 `dsh_status`。
-4. 并行：没有依赖、文件不重叠的子任务各发一次 `dsh_send`（busy 会话不会被复用，每个子任务各占一个会话）；等的时候把所有 `run_ids` 一起传给 `dsh_wait`，先结束的先审。
+3. 等待：按 `dsh_send` 返回的 hint 做。客户端能在后台命令退出时唤醒自己的（Claude Code 与 Antigravity，需 `dsh-baton >= 0.6.23`），直接把 hint 里的 `wait_command` 放进后台终端运行后结束回合休眠，退出即唤醒（0 额外模型请求，不再调 `dsh_wait` 或 `schedule`；Windows PowerShell 下双引号开头的 `wait_command` 须在前面加 `& `；若因沙箱回退读盘提示缺完整证据，唤醒后再补调一次 `dsh_wait`）。无后台唤醒能力的客户端（如 Codex）用 `dsh_wait`（Antigravity 兜底上限 170s）。不要轮询 `dsh_status`。
+4. 并行：没有依赖、文件不重叠的子任务各发一次 `dsh_send`（busy 会话不会被复用，每个子任务各占一个会话）；支持后台唤醒的客户端（Claude Code / Antigravity）每个子任务各挂一条后台 `wait_command`，其余客户端把所有 `run_ids` 一起传给 `dsh_wait`，先结束的先审。
 5. 新任务一律传 `new_session: true`：不传就会复用同一文件夹里空闲的旧会话，旧上下文越积越多（曾有一个会话因此累计近 5 亿 token，降智明显）。
 6. 续做/返工：传 `session_id` 发到原会话，它保留上下文。但同一任务最多返工 **2 轮**，同一个会话累计 3 条消息以上就不再续派；2 轮还搞不定就停手重拆任务书或升级 Codex，不盲目续派。不要连续给同一个会话发一串消息，也不要用 `mode: followup` 排队多条；要说的事合成一条发。详见 `SKILL.md` 的“会话轮换”。
 7. 子代理提问（`needs_input`）：主代理能答的直接用 `dsh_answer` 答；涉及偏好或授权的，问用户。`harness-ui` 表示要在 Harness 窗口里操作，告诉用户。
