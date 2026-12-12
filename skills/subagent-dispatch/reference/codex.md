@@ -15,6 +15,7 @@ Claude 与 Antigravity（Gemini）作为主代理时定位完全重合，Codex �
 
 - **主通道（Antigravity MCP：`agy-whip-codex`）**：已安装本地插件 **Codex 监工**（`open_codex_monitor` / `codex_dispatch` / `codex_whip` / `codex_status` / `codex_trace` / `codex_abort` 等）直连本机 `codex.exe app-server --stdio`，支持侧边栏实时看日志与 diff、一键中止。
   - 每次调用传当前对话的 `session_id`；默认沿用插件侧边栏保存的模型与强度，除非用户指定不强传 `model` / `reasoning_effort`。
+  - 经此 MCP 通道启动的 Codex 不受 Antigravity `run_command` 隔离桌面（`0xC0000142`）限制，可正常调用 `pwsh`；但 Windows 沙箱存在目录 Owner、语言模式与编码边界，派活前必看下方「Windows 沙箱运行边界」。
   - 做对抗性终审务必显式传 `sandbox: "read-only"`，并注明只看不改、只分【挡上线】/【建议】。
   - 施工返工用 `codex_whip`，上限 2–3 轮；仍卡住则停手重拆或报告用户。
 - **通用 / 后备与自检通道（`run_worker.py codex`）**：Claude Code 主代理、无 MCP 环境或离线自检时使用，支持 `--check` 零消耗自检、`--preset work` / `--preset review` 规则注入与 Windows Store 自动探测（详见下文）。
@@ -87,6 +88,22 @@ python3 -B $R codex --cwd work/reviews/X --task-file work/tasks/X.txt \
 - 只考虑 `OpenAI.Codex_` 前缀（大小写不敏感），自然排除 `OpenAI.CodexPrimaryRuntime.*`；在多个版本中按版本号数字元组取最新，而不是按字符串排序。
 - 标准用户通常无权列出 `WindowsApps`（ACL 拒绝）；这时改从当前用户的 AppModel 包仓库读 `PackageRootFolder`，仍是同一批 `OpenAI.Codex_` 目录、同一套版本排序。两处都拿不到才返回 `None`，由 `--check` 报 `CLI missing`。
 
+## Windows 沙箱运行边界与派活前置提醒（`agy-whip-codex` 实测）
+
+Windows 下 Codex 配置为 `unelevated` 沙箱时，经 `agy-whip-codex` MCP 派发已验证存在以下固定边界；派活前应把相关注意事项写入任务书（尤其写入型任务），避免 Codex 反复撞墙空转：
+
+- **Shell 与工具链（无隔离桌面限制）**：默认 shell 为 `pwsh.exe`（PowerShell 7），嵌套调用 `pwsh`、`powershell`、`python`、`node`、`git`、`npm`、`pytest` 均正常，不会触发 Antigravity `run_command` 隔离桌面的 `0xC0000142` 报错。具体机器 PATH 缺哪些工具（如 `rg` / `uv`）见 `$AGENT_ORCH_HOME/authorizations.md`，不要在任务书里硬要求调用缺失命令。
+- **`workspace-write` 目录 Owner / ACL 红线（最高频坑）**：`unelevated` 沙箱启动 `workspace-write` 时，需要以当前非提权用户身份给 `cwd` 动态写入 Sandbox Capability SID 的 `(OI)(CI)(M)` ACE。若 `cwd` 的 Owner 是 `BUILTIN\Administrators` 且当前用户仅继承 `Authenticated Users:(M)`（无 `WRITE_DAC` / 完全控制），加权会静默失败，导致 Restricted Token 退化为只读（`apply_patch` 与新建目录/文件均报 `WinError 5: 拒绝访问`）。
+  - **派活避坑**：尽量将 `cwd` 指向当前用户拥有的具体项目或子目录（或先由当前用户建好工作子目录，或由管理员补齐当前用户完全控制/Owner）；写入型任务书开头须要求 Codex **第一步先验证目标目录是否可写，遇 `WinError 5` 立即停下回报，禁止空转或退回内存模拟**。
+- **PowerShell 语言模式与退出码陷阱**：
+  - `read-only` 沙箱：`pwsh` 运行在 **`ConstrainedLanguage`** 模式。常规 cmdlet 与外部 CLI 正常，但非核心 .NET 类型方法调用（如 `[System.Diagnostics.Process]::...`）会被拦截；且非终止错误下 `pwsh` 退出码仍可能为 `0`，验收与排错必须同时检查标准错误输出。
+  - `workspace-write` 沙箱：`pwsh` 为 **`FullLanguage`**（`RemoteSigned`），可直接执行本地 `.ps1` 脚本与设置 `[Console]::OutputEncoding`。
+  - 跨模式建议：复杂文本处理、统计或脚本逻辑优先用 `python` / `node`，少在 PowerShell 里写高级 .NET 调用。
+- **中文输出编码**：Windows 管道下 Python 默认 stdout 仍走 `gbk`，`chcp 65001` 无法修复 Python 管道乱码；涉及中文输出的 Python 命令统一加进程级 `$env:PYTHONUTF8='1'`（或 `python -X utf8`）。
+- **临时目录、回环服务与网络**：
+  - 系统默认 `%TEMP%` 可正常读写与清理；本机回环（`127.0.0.1` 短命 HTTP 服务与集成自测）可用。
+  - **网络未硬隔离**：实测 `unelevated` 沙箱下即使 `turn_context` 声明 `network_access: false`，直连外网 HTTPS 仍可能成功。不能依赖沙箱代为断网，必须在任务书 `<tool_and_persistence_rules>` 中显式禁止擅自联网与安装依赖。
+
 ## 给 Codex 写任务书（GPT 转译要点）
 
 Codex 不会替主代理补需求：任务书里没写清的，它要么按最字面的理解做，要么静默脑补。派发前先把中文需求 / Claude 风格的任务书**转译**成结果、约束、验收和输出契约。
@@ -128,7 +145,7 @@ Codex 不会替主代理补需求：任务书里没写清的，它要么按最�
 </output_contract>
 
 <tool_and_persistence_rules>
-只改 <范围>；不装依赖、不提交、不推送；不顺手加功能。
+只改 <范围>；不装依赖、不联网、不提交、不推送；不顺手加功能。Windows 写入任务第一步先验证目标目录可写，遇 WinError 5 立即停下回报；涉及中文输出的 Python 命令加 PYTHONUTF8=1。
 </tool_and_persistence_rules>
 ```
 
