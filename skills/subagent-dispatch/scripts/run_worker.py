@@ -427,6 +427,21 @@ def load_config(env):
     return config if isinstance(config, dict) else None
 
 
+def load_routing(config, env):
+    """Return the optional local routing table, ignoring unusable files."""
+    name = config.get('routing_file') if isinstance(config, dict) else None
+    if not isinstance(name, str) or not name.strip():
+        return None
+    try:
+        path = Path(name.strip()).expanduser()
+        routing = json.loads(path.read_text(encoding='utf-8-sig'))
+    except (OSError, ValueError, RuntimeError):
+        return None
+    if isinstance(routing, dict) and isinstance(routing.get('roles'), dict):
+        return routing
+    return None
+
+
 def claude_config_dir(env):
     return Path(env.get('CLAUDE_CONFIG_DIR') or str(Path.home() / '.claude')).expanduser()
 
@@ -767,6 +782,7 @@ def main():
                    'plus the model currently picked in DSH Desktop')
     p.add_argument('--sandbox', choices=['read-only', 'workspace-write'], default=None,
                    help='Codex only; writes limited to --cwd (review preset defaults to read-only)')
+    p.add_argument('--role', help='Codex routing slot only (chores, heavy, review)')
     p.add_argument('--preset', choices=['work', 'review'],
                    help='Codex only: prepend/append work or adversarial review rules')
     p.add_argument('--check', action='store_true',
@@ -797,12 +813,24 @@ def main():
         print(json.dumps(checked, ensure_ascii=False, indent=2), flush=True)
         return 0 if checked['ok'] else 1
     config = load_config(env)
+    if a.provider == 'codex':
+        role = (a.role or '').strip() or ('review' if a.preset == 'review' else 'chores')
+        routing = load_routing(config, env)
+        slot = routing['roles'].get(role) if routing else None
+        efforts = ('low', 'medium', 'high', 'xhigh')
+        if isinstance(slot, dict) and slot.get('provider') == 'codex':
+            model = slot.get('model')
+            if isinstance(model, str) and model.strip():
+                a.model = a.model or model.strip()
+            if slot.get('effort') in efforts:
+                a.effort = a.effort or slot['effort']
+        if a.effort is None:
+            slots = codex_model_slots(config)
+            effort = slots.get(f'{a.preset}_effort') if a.preset else None
+            a.effort = effort if effort in efforts else slots.get('effort') or 'high'
+            if a.effort not in efforts:
+                p.error('config.json codex.effort must be low, medium, high or xhigh')
     a.model = a.model or default_model(a.provider, config, a.preset)
-    if a.provider == 'codex' and a.effort is None:
-        configured_effort = codex_model_slots(config).get('effort')
-        if configured_effort and configured_effort not in ('low', 'medium', 'high', 'xhigh'):
-            p.error('config.json codex.effort must be low, medium, high or xhigh')
-        a.effort = configured_effort or 'high'
     if a.cwd is None or a.task_file is None or a.runs_dir is None:
         p.error('--cwd, --task-file and --runs-dir are required unless --check is used')
     if a.provider == 'claude':
@@ -984,6 +1012,9 @@ def main():
     elif a.provider == 'codex':
         meta['requested_model'] = a.model
         meta['requested_effort'] = a.effort
+        meta['role'] = role
+        if routing:
+            meta['routing_file'] = str(Path(config['routing_file'].strip()).expanduser())
         meta['sandbox'] = a.sandbox
         meta['ephemeral'] = a.ephemeral
         if a.preset:

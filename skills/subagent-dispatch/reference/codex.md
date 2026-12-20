@@ -1,20 +1,21 @@
-# Codex：核心后端实现与对抗性终审
+# Codex 派单通道
 
 ## 角色分工与触发红线
 
-Claude 与 Antigravity（Gemini）作为主代理时定位完全重合，Codex 均承担同一双角色：
+所有主代理派活前统一读取本机 `$AGENT_ORCH_HOME/config.json` 的 `routing_file` 所指的当前工作区唯一总表，按 `roles` 选择渠道、模型与推理强度，并检查 `paused`，跳过已暂停的选项。规则文档只定义职责，不固定施工厂商或模型。仅当所选槽位的 `provider` 为 `codex` 时使用以下通道。
 
-- **核心后端工程师**：仅用于 DeepSeek 做不了的高难度后端核心框架、复杂并发、状态机、增量同步协议、跨端缓存一致性与性能调优。常规施工（摸底、前端拼装、常规后端、脚本、补测试、按审查单修 Bug、文档整理）一律交 DeepSeek，不要用 Codex 干日常杂活。
-- **对抗性终审官**：只读独立审查，目标是找出挡上线的真问题，不做风格洁癖指摘、不擅自改代码。
+- `chores` 负责日常杂活与常规施工，包括摸底、脚本、前后端、补测试和文档。
+- `heavy` 负责硬核施工，包括核心框架、复杂并发、状态机与增量同步。
+- `review` 负责只读对抗性终审与架构方案。只读独立审查，目标是找出挡上线的真问题，不做风格洁癖指摘、不擅自改代码。
 - **三档流水线里的用法**：
-  - **A 档（轻量快修）**：不动用 Codex。
-  - **B 档（标准全栈）**：过程中不零碎拉起，非紧急隐患记入 `work/评审_待审.md`，**攒到里程碑统一请 Codex 审一次**；紧急风险（丢数据、暴露公网、让在跑任务失败）当场处理，事后补记。
-  - **C 档（重装攻坚）**：触及任一红线即启用 Codex 搭核心骨架 + 终审——① 真实数据删除、覆盖、迁移、加密备份；② 复杂并发、状态机、增量同步协议、跨端缓存一致性；③ 大版本里程碑合并或正式发布前。
+  - **A 档（轻量快修）**：由 `chores` 施工并自测。
+  - **B 档（标准全栈）**：过程中不零碎拉起，非紧急隐患记入 `work/评审_待审.md`，**攒到里程碑统一请 `review` 审一次**；紧急风险（丢数据、暴露公网、让在跑任务失败）当场处理，事后补记。
+  - **C 档（重装攻坚）**：触及任一红线即启用 `heavy` 搭核心骨架 + `review` 独立终审——① 真实数据删除、覆盖、迁移、加密备份；② 复杂并发、状态机、增量同步协议、跨端缓存一致性；③ 大版本里程碑合并或正式发布前。
 
 ## 通道选择
 
 - **主通道（Antigravity MCP：`agy-whip-codex`）**：已安装本地插件 **Codex 监工**（`open_codex_monitor` / `codex_dispatch` / `codex_whip` / `codex_status` / `codex_trace` / `codex_abort` 等）直连本机 `codex.exe app-server --stdio`，支持侧边栏实时看日志与 diff、一键中止。
-  - 每次调用传当前对话的 `session_id`；默认沿用插件侧边栏保存的模型与强度，除非用户指定不强传 `model` / `reasoning_effort`。
+  - 每次派单传当前对话的 `session_id`，按总表槽位显式传 `model` 和 `reasoning_effort`（取槽位的 `effort`），覆盖侧栏默认值。侧栏 `sandbox` 锁仍是安全上限。
   - 经此 MCP 通道启动的 Codex 不受 Antigravity `run_command` 隔离桌面（`0xC0000142`）限制，可正常调用 `pwsh`；但 Windows 沙箱存在目录 Owner、语言模式与编码边界，派活前必看下方「Windows 沙箱运行边界」。
   - 做对抗性终审务必显式传 `sandbox: "read-only"`，并注明只看不改、只分【挡上线】/【建议】。
   - 施工返工用 `codex_whip`，上限 2–3 轮；仍卡住则停手重拆或报告用户。
@@ -26,7 +27,7 @@ Claude 与 Antigravity（Gemini）作为主代理时定位完全重合，Codex �
 ## runner 运行约束
 
 - 备用执行用 `workspace-write`（只能写 `--cwd`；runner 显式关闭网络），`--cwd` 设成最小必要目录；终审用 `--sandbox read-only`（`--preset review` 自动强制只读）。
-- 模型默认 `gpt-6-astra` / `high`；`config.json` 的 `codex` 槽位或 `--model` / `--effort` 可改。
+- 模型与推理强度按下文的角色路由优先级分别解析。
 - 子任务控制在 10–20 分钟能完成。runner 默认总超时 3600 秒，连续 900 秒无输出判为卡住（`state=idle_timeout`）。
 - 日志里的 `Reconnecting... n/5` 是 CLI 自动重连，不算失败。
 - 不要定时发消息“保活”：`codex exec` 每次只有一轮，中途不能插话。
@@ -59,25 +60,18 @@ python3 -B $R codex --cwd work/reviews/X --task-file work/tasks/X.txt \
 
 - `work`：实际发送 `task.rstrip() + '\n\n' + CODEX_WORK_RULES`。规则要求只做任务写明的、接口已定死的不改、事实对不上先停下、不装依赖/不提交/不推送，最后用中文交回改动文件、测法和结果。
 - `review`：实际发送 `CODEX_REVIEW_RULES + '\n\n' + task`，并把 `--sandbox` 默认设为 `read-only`；显式传 `--sandbox workspace-write` 会被拒绝。规则要求先看 `git status` / `git diff`（含未跟踪文件），必要时跑测试，结论先写通过/不通过，问题只分【挡上线】和【建议】。
-- 不传 `--preset` 时行为与以前完全一致。传了会记进 `request.json` / `summary.json` 的 `preset`；运行目录的 `task.txt` 保存实际发送给 Codex 的完整文本。
+- 不传 `--preset` 时不注入规则。传了会记进 `request.json` / `summary.json` 的 `preset`；运行目录的 `task.txt` 保存实际发送给 Codex 的完整文本。
 - `--preset` 只适用于 `codex`；其他 worker 传了直接报错。
 
-## `config.json` 模型槽位
+## `run_worker.py codex` 角色路由与兼容槽位
 
-```json
-{
-  "codex": {
-    "work_model": "gpt-6-astra",
-    "review_model": "gpt-6-astra",
-    "default_model": "gpt-6-astra",
-    "effort": "high"
-  }
-}
-```
+`--role` 去掉首尾空白后优先选槽。省略时，`--preset review` 选 `review`，`--preset work` 或无预设选 `chores`。硬核施工用 `--preset work --role heavy`。`--role` 只选槽，终审仍须用 `--preset review` 强制只读。
 
-- 模型优先级：显式 `--model` > `review` 用 `review_model` / `work` 用 `work_model` > `default_model` > 内置 `gpt-6-astra`。
-- effort 优先级：显式 `--effort` > `codex.effort` > 内置 `high`。
-- 槽位为空或缺失时自动落到下一级，不需要把四个键都写上。
+- 模型依次取 `--model`、总表 `roles[role].model`（非空字符串）、`codex.review_model` 或 `codex.work_model`、`codex.default_model`、内置 `gpt-6-astra`。
+- 推理强度依次取 `--effort`、总表 `roles[role].effort`（low / medium / high / xhigh）、`codex.review_effort` 或 `codex.work_effort`、`codex.effort`、内置 `high`。
+- 旧配置的 review/work 字段按预设选择，无预设则跳过。总表未配置、不可读、损坏或槽位厂商不匹配时跳过总表。主代理负责检查 `paused`。
+- `request.json` 记录 `role`，总表加载成功时另记展开后的 `routing_file`。
+
 
 ## Windows Store 版自动探测
 
@@ -160,4 +154,4 @@ Codex 不会替主代理补需求：任务书里没写清的，它要么按最�
 
 结论先写“通过”或“不通过”；不通过只列【挡上线】项及证据（文件:行、复现步骤、相关测试），不要把建议混进阻断理由。
 
-**终审修补闭环**：Codex 只负责查病出审查单 → 主代理（Claude / Gemini）过筛，过滤无关洁癖项 → 把真问题派给 DeepSeek 抓药修补 → 主代理核对 diff 与测试、大白话向用户汇报（用户无需直接与 Codex 扯皮）。
+**终审修补闭环**由 `review` 出审查单，主代理筛选后按难度派给 `chores` 或 `heavy` 修补，再核对 diff 与测试并向用户汇报。

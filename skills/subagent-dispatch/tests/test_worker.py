@@ -640,6 +640,45 @@ class RunnerTests(unittest.TestCase):
    root=Path(tmp).resolve(); seen,popen=self._mock_codex_popen()
    self._codex_run(root,['--preset','work'],popen=popen)
    self.assertIn('--model',seen['cmd']); self.assertEqual(seen['cmd'][seen['cmd'].index('--model')+1],'fallback-only')
+ def test_codex_routing(self):
+  path=self.config_home/'routes.json'
+  roles={name:dict(provider='codex',model=name+'-model',effort=effort)
+         for name,effort in [('chores','low'),('heavy','xhigh'),('review','medium')]}
+  path.write_text(json.dumps({'roles':roles}))
+  (self.config_home/'config.json').write_text(json.dumps({'routing_file':str(path)}))
+  for args,role in [([], 'chores'),(['--preset','work'],'chores'),(['--preset','review'],'review'),
+                    (['--role',' heavy '],'heavy'),(['--model','override','--effort','high'],'chores')]:
+   with self.subTest(args=args):
+    req=self._routing_request(args)
+    self.assertEqual((req['role'],req['routing_file']),(role,str(path)))
+    expected=('override','high') if '--model' in args else (roles[role]['model'],roles[role]['effort'])
+    self.assertEqual((req['requested_model'],req['requested_effort']),expected)
+
+ def _routing_request(self,args):
+  with tempfile.TemporaryDirectory() as tmp:
+   seen,popen=self._mock_codex_popen()
+   rc,summary=self._codex_run(Path(tmp).resolve(),args,popen=popen)
+   self.assertEqual(rc,0)
+   return json.loads((summary.parent/'request.json').read_text(encoding='utf-8'))
+
+ def test_codex_routing_fallback(self):
+  for preset,effort in [('work','medium'),('review','low')]:
+   config={'codex':{'default_model':'legacy',preset+'_effort':effort}}
+   path=self.config_home/(preset+'.json')
+   for case in ('absent','missing','broken','foreign','invalid'):
+    with self.subTest(preset=preset,case=case):
+     if case!='absent':
+      config['routing_file']=str(path)
+     if case=='broken':
+      path.write_text('{')
+     elif case in ('foreign','invalid'):
+      slot=dict(provider='other',model='foreign',effort='xhigh') if case=='foreign' else dict(provider='codex',model=' ',effort='bad')
+      path.write_text(json.dumps({'roles':{'review':slot,'chores':slot}}))
+     (self.config_home/'config.json').write_text(json.dumps(config))
+     req=self._routing_request(['--preset',preset])
+     self.assertEqual((req['requested_model'],req['requested_effort']),('legacy',effort))
+     self.assertEqual('routing_file' in req,case in ('foreign','invalid'))
+
  def test_find_windows_store_codex_picks_latest_and_ignores_runtime(self):
   with tempfile.TemporaryDirectory() as tmp:
    apps=Path(tmp)
