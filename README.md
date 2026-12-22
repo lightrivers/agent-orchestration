@@ -8,7 +8,7 @@ A set of Claude Code skills that turn one Claude session into a *lead*. The lead
 
 English | [简体中文](README.zh-CN.md)
 
-![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
+![License: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-blue.svg)
 ![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey.svg)
 ![Deps](https://img.shields.io/badge/deps-python3%20stdlib%20%2B%20bash-green.svg)
 ![Works with](https://img.shields.io/badge/works%20with-Claude%20Code%20%7C%20Codex-orange.svg)
@@ -196,4 +196,4 @@ pwsh -NoProfile -File tests/test_install.ps1   # if PowerShell is available
 
 ## License
 
-[MIT](LICENSE)
+[MITNC-1.0](LICENSE)
