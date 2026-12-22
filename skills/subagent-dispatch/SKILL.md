@@ -61,7 +61,7 @@ Claude Code、Antigravity（Gemini）或 Codex 作为主代理时均按本文件
 
 ## 什么时候应该委派
 
-在授权范围内、边界清楚、主代理能快速验收（有测试、diff、清单或可抽查输出）的任务，默认交给 DeepSeek，不需要先问用户：
+在授权范围内、边界清楚、主代理能快速验收（有测试、diff、清单或可抽查输出）的任务，默认按总表交给 `chores`，不需要先问用户：
 
 - 摸底与资料归纳：通读老仓库出《现状简报》、扫描大量文件、资料归纳。
 - 常规实现与修补：按规范写前端与常规后端、写脚本、补测试、按审查单修 Bug。
@@ -74,7 +74,7 @@ Claude Code、Antigravity（Gemini）或 Codex 作为主代理时均按本文件
 - 需要执行 L3 不可逆操作（经用户确认后由主代理执行）。
 - 需要把密钥、密码、2FA、cookie 写进任务书或日志的任务（凭据应由脚本从钥匙串等处读取，不经过模型）。
 
-边界清楚但拿不准是否值得委派时，倾向于委派：写任务书本身能帮主代理理清问题，DeepSeek 失败的代价很低。会直接改动正式文件、难以回滚的任务，先让它改副本。
+边界清楚但拿不准是否值得委派时，倾向于委派：写任务书本身能帮主代理理清问题，`chores` 失败的代价很低。会直接改动正式文件、难以回滚的任务，先让它改副本。
 
 ## 任务书要求
 
@@ -105,7 +105,7 @@ Claude Code、Antigravity（Gemini）或 Codex 作为主代理时均按本文件
 - **`runner`（后备通道）**：前两条不可用、无人值守（定时任务/夜间）、需要渠道白名单硬拦截或完整 `summary.json` 证据时使用（仅非隔离桌面环境）。
 
 ### Codex 通道
-- **`agy-whip-codex` MCP（Antigravity 主通道）**：本地插件 **Codex 监工**（`open_codex_monitor` / `codex_dispatch` / `codex_whip` / `codex_status` / `codex_trace` / `codex_abort` 等）直连本机 `codex.exe app-server --stdio`，支持侧边栏实时看日志与 diff、一键中止。做终审时务必显式传 `sandbox: "read-only"`，并沿用 `$SKILL/reference/codex.md` 的 GPT 转译要点与两级终审标准。
+- **`agy-whip-codex` MCP（Antigravity 主通道）**：本地插件 **Codex 监工**（`open_codex_monitor` / `codex_dispatch` / `codex_whip` / `codex_status` / `codex_trace` / `codex_abort` 等）直连本机 `codex.exe app-server --stdio`，支持侧边栏实时看日志与 diff、一键中止。施工、采集与识图任务（`chores` / `heavy`）默认显式传 `sandbox: "danger-full-access"` 允许联网，读写范围与禁碰目录由任务书约束；做终审（`review`）务必显式传 `sandbox: "read-only"`，并沿用 `$SKILL/reference/codex.md` 的 GPT 转译要点与两级终审标准。
 - **`run_worker.py codex`（通用 / 后备与自检通道）**：支持 `--check` 零消耗本地自检、`--preset work` / `--preset review` 规则注入与 Windows Store 自动探测；用于 Claude Code 主代理、无 MCP 环境或离线自检。
 - **降级人工接力**：额度未到位或通道异常时，由主代理写好任务书并提供极简口令交由用户转发。
 
@@ -142,8 +142,9 @@ mkdir -p work/tasks work/worker-runs
 python3 -B $R deepseek --cwd "$PWD" --task-file work/tasks/X.txt --runs-dir work/worker-runs
 # Codex 零消耗自检（只跑 --version 和 login status，不发模型请求）
 python3 -B $R codex --check
-# Codex 派活（注入施工 / 终审规则；review 自动只读）
+# Codex 派活（注入施工 / 终审规则；自动按总表读 chores / heavy / review，review 自动只读）
 python3 -B $R codex --cwd work/X --task-file work/tasks/X.txt --runs-dir work/worker-runs --preset work
+python3 -B $R codex --cwd work/X --task-file work/tasks/X.txt --runs-dir work/worker-runs --preset work --role heavy
 python3 -B $R codex --cwd work/reviews/X --task-file work/tasks/X.txt --runs-dir work/worker-runs --preset review --ephemeral
 # Claude 独立评审（需准备 work/reviews/X/ 专用脱敏目录）
 python3 -B $R claude --cwd work/reviews/X --task-file work/tasks/X.txt --runs-dir work/worker-runs
