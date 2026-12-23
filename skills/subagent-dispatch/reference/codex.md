@@ -20,6 +20,7 @@
   - 做对抗性终审（`review`）仍务必显式传 `sandbox: "read-only"`，并注明只看不改、只分【挡上线】/【建议】。
   - 施工返工用 `codex_whip`，上限 2–3 轮；仍卡住则停手重拆或报告用户。
 - **通用 / 后备与自检通道（`run_worker.py codex`）**：Claude Code 主代理、无 MCP 环境或离线自检时使用，支持 `--check` 零消耗自检、`--preset work` / `--preset review` 规则注入与 Windows Store 自动探测（详见下文）。
+  - **网页版 Gemini（Gemini Bridge，2026-12-19 实测可用）**：无 `agy-whip-codex` 插件，但运行在普通桌面下（无 `0xC0000142` 隔离桌面限制），可直接后台运行 `run_worker.py codex`（Windows 下加 `-X utf8` 防中文乱码，按角色加 `--preset work` / `--preset work --role heavy` / `--preset review --ephemeral`；注意 runner 默认闭网，若任务需联网改走 `agy-whip-codex` 或直调 `codex exec`）。Codex 单轮常耗时数分钟，**必须后台启动并坚持 0 轮询优先**（启动后直接汇报任务已派发与 `work\worker-runs\` 位置并结束回合，不反复查 `command_status` 耗单轮额度；仅预计 1–2 分钟内结束的极短命令可低频查 1–2 次），等用户回来触发验收后再批量读 `summary.json`（核对 `state=finished`、`handoff_ok=true` 与 `result`）、diff 与测试。
 - **降级人工接力**：若账号额度未到位（见 `$AGENT_ORCH_HOME/authorizations.md` 备注）或通道异常，由主代理写好任务书并提供极简口令交由用户转发。
 
 无论走哪条通道，下文的 GPT 任务书转译要点与两级终审标准均适用。

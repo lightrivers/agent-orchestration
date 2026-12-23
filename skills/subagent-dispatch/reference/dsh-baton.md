@@ -1,6 +1,6 @@
 # dsh-baton：经 DeepSeek Harness 桌面端派 DeepSeek
 
-什么时候用：**全平台默认施工通道**。在最新多 Agent 协作流程下，DeepSeek 是主力施工队（摸底老仓库出《现状简报》、按规范写前端与常规后端、写测试/脚本、按审查单修 Bug、扩写文档与批量处理），一律默认经 `dsh-baton` 派发。Claude Desktop 子会话（`$SKILL/reference/desktop-session.md`）仅限 Claude Desktop 专属按需场景（用户明确要求或确需另开并行 Claude 会话做审图/设计定稿/截图验收）；Antigravity 与 Codex 不适用 Desktop 子会话。
+什么时候用：**DeepSeek 启用时的全平台默认通道**。仅当当前工作区总表（`tools/subagents.json`）对应槽位选中 DeepSeek 且未 `paused`，或用户明确指定 DeepSeek 时使用，一律默认经 `dsh-baton` 派发（摸底老仓库出《现状简报》、按规范写前端与常规后端、写测试/脚本、按审查单修 Bug、扩写文档与批量处理等）。Claude Desktop 子会话（`$SKILL/reference/desktop-session.md`）仅限 Claude Desktop 专属按需场景（用户明确要求或确需另开并行 Claude 会话做审图/设计定稿/截图验收）；Antigravity 与 Codex 不适用 Desktop 子会话。
 
 dsh-baton（第三方，JialaoLiu/dsh-baton）是一个 MCP 服务器加一个 Harness 桌面端插件（dsh-baton-host）。主代理用 `dsh_*` 工具把任务交给 Harness，任务在 Harness 窗口里实时运行，用户能看、能插话；做完后返回最终回复、改动文件清单，以及 `checks` 的测试结果。Claude Code、Antigravity（Gemini）、Codex 都用同一套工具。Antigravity 在 Windows 隔离桌面沙箱下起不了 runner（调 `pwsh` 报 `0xC0000142`），只能走这条通道。
 
